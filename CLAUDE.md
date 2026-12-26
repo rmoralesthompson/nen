@@ -1,0 +1,10 @@
+# nen: working agreements
+
+- `latent/0001-nen.md` is the design. A change to what a command does, prints or exits with updates it and `README.md` in the same commit.
+- Three answers, never two: green 0, red 1, could not verify 2. A failure of nen itself is 2. Never let "could not tell" read as a pass or as "nothing found".
+- Every guard has a test that was seen to fail without it.
+- Small is a feature. `test/size-test.sh` holds the limits; cut before raising one.
+- Tests check behaviour and structure, never wording.
+- Python 3.11 standard library only. No network in tests.
+- This repository is public: nothing about private repositories, people or machines goes in it.
+- A person merges.

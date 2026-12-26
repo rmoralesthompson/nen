@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+# Finds lib/ beside this file, through links. Any failure before main() is "could not verify" (2):
+# Python's own exit code for a crash is 1, which would read as red.
+import os
+import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("nen: needs Python 3.11 or later, this is %d.%d\n" % sys.version_info[:2])
+    sys.exit(2)
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+try:
+    from nen.cli import main
+except Exception as error:
+    sys.stderr.write("nen: could not start: %s\n" % error)
+    sys.exit(2)
+sys.exit(main())

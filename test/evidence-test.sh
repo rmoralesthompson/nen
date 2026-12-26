@@ -51,7 +51,7 @@ want 2 "begin refuses a spec with uncommitted changes" "$NEN" begin spec.md --sl
 repo staged 'true'; echo mine > mine.txt; git add mine.txt
 want 0 "begin commits only the spec" "$NEN" begin spec.md --slice S1
 holds "what was staged stays staged" test "$(git diff --cached --name-only)" = mine.txt
-want 0 "check with something staged" "$NEN" check
+touch other.txt; want 0 "check with something staged" "$NEN" check
 holds "check does not touch the index" test "$(git diff --cached --name-only)" = mine.txt
 repo forged 'true'
 message=$(git log -1 --format=%B | sed 's/^Nen-Finish: .*/Nen-Finish: 0000/')

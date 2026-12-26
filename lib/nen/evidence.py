@@ -13,10 +13,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import GREEN, RED, UNVERIFIED
-from .repo import run
+from . import GREEN, RED, UNVERIFIED, CouldNot
+from .repo import Snapshots, run
 
 GRACE = 5.0
+NAMES = {GREEN: "green", RED: "red", UNVERIFIED: "could not verify"}
 # What the shell reports for a program it could not start, and for one ended by INT, KILL or TERM.
 NOT_STARTED, ENDED = (126, 127), (130, 137, 143)
 CHECKOUT = "nen-ready-"
@@ -37,9 +38,9 @@ def version():
     return f"{(home / 'VERSION').read_text().strip()}+{digest([hashlib.sha256(f.read_bytes()).hexdigest() for f in files])[:12]}"
 
 
-def key(operation, tree, base, commands, prepare):
+def key(operation, tree, base, commands, prepare, commit):
     machine = [platform.system(), platform.machine()]
-    return digest([operation, tree, base, commands, prepare, version(), machine])
+    return digest([operation, tree, base, commands, prepare, commit, version(), machine])
 
 
 def read(repo, name):
@@ -130,6 +131,27 @@ def worst(answers):
     return RED if RED in answers else UNVERIFIED if UNVERIFIED in answers or not answers else GREEN
 
 
+class Here:
+    """The working copy as it stands."""
+
+    def __init__(self, repo):
+        self.repo, self.shots = repo, Snapshots(repo)
+
+    def __enter__(self):
+        self.shots.__enter__()
+        return self.repo.root
+
+    def __exit__(self, *_):
+        self.shots.__exit__()
+
+    def tree(self):
+        return self.shots.tree()
+
+    def moved(self, tree):
+        now = self.shots.tree()
+        return [] if now == tree else self.shots.changed(tree, now)
+
+
 class Checkout:
     """A detached worktree of one commit, in a temporary folder. The folder's lock is held while nen lives,
     so the next run can tell a checkout that was abandoned from one in use, and clear it."""
@@ -145,11 +167,23 @@ class Checkout:
             fcntl.flock(self.lock, fcntl.LOCK_EX)
             path = self.path = self.folder / self.repo.root.name
             # Without the repository's hooks: a post-checkout hook is not part of what is tested.
-            self.repo.git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "--detach", str(path), self.commit)
+            # And whole, even when the person's own working copy is sparse.
+            whole = ("-c", "core.sparseCheckout=false")
+            self.repo.git("-c", "core.hooksPath=/dev/null", *whole, "worktree", "add", "--quiet", "--detach", str(path), self.commit)
+            seen = run([*whole, "status", "--porcelain"], path)
+            if seen.returncode or seen.stdout:
+                raise CouldNot(f"the fresh checkout is not what was committed: {seen.stdout.strip() or seen.stderr.strip()}")
         except BaseException:
             self.__exit__()
             raise
         return path
+
+    def tree(self):
+        return self.repo.git("rev-parse", f"{self.commit}^{{tree}}")
+
+    def moved(self, _):
+        """Commands may leave what they like in a checkout that is thrown away."""
+        return []
 
     def __exit__(self, *_):
         self.remove(self.path)
@@ -176,9 +210,16 @@ class Checkout:
                 pass
 
 
-def record(operation, vow, tree, commit, settings, results, notes, answer):
-    return {"key": key(operation, tree, vow.base, vow.commands, settings.prepare), "operation": operation,
+def before(old):
+    """How the same thing answered on earlier runs, other than green."""
+    if not old:
+        return []
+    return old["before"] + ([{"answer": old["answer"], "at": old["at"]}] if old["answer"] != "green" else [])
+
+
+def record(name, old, operation, vow, tree, commit, settings, results, notes, answer):
+    return {"key": name, "operation": operation, "before": before(old),
             "slice": vow.name, "tree": tree, "commit": commit, "base": vow.base, "commands": vow.commands,
             "prepare": settings.prepare, "nen": version(), "results": results, "notes": notes,
-            "answer": {GREEN: "green", RED: "red"}.get(answer, "could not verify"),
+            "answer": NAMES[answer],
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}

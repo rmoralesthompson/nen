@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import CouldNot
+from . import CouldNot, settings
 from .evidence import digest
 
 FENCE = re.compile(r"^(`{3,})[^`]*$")
@@ -59,6 +59,8 @@ class Vow:
     base: str
     commands: list
     commit: str
+    prepare: str
+    branch: str
     earlier: list = field(default_factory=list)
 
     @property
@@ -82,6 +84,7 @@ def approve(repo, spec, slice_name, base, reviewers, calls, draft_pr):
     if committed is None or name in repo.dirty():
         raise CouldNot(f"commit {name} first: what is approved has to be in git")
     commands = finish_line(committed, slice_name)
+    settings.parse(repo.show("HEAD", "nen.toml") or "")
     main = repo.main()
     named = base or (main and repo.git("merge-base", main, "HEAD"))
     start = repo.commit(named) if named else None
@@ -92,9 +95,11 @@ def approve(repo, spec, slice_name, base, reviewers, calls, draft_pr):
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     mark = f"**Approved** — {slice_name + ', ' if slice_name else ''}{now}"
     lines = committed.split("\n")
-    after = next((i for i, line in enumerate(lines) if line.startswith("**Status**")), None)
+    # Only above the first section or code block, where the mark cannot land inside a finish line.
+    top = lines[:next((i for i, line in enumerate(lines) if line.startswith(("## ", "```"))), 0)]
+    after = next((i for i, line in enumerate(top) if line.startswith("**Status**")), None)
     if after is None:
-        after = next((i for i, line in enumerate(lines) if line.startswith("# ")), -1)
+        after = next((i for i, line in enumerate(top) if line.startswith("# ")), -1)
         mark = f"\n{mark}\n" if after >= 0 else f"{mark}\n"
     lines.insert(after + 1, mark)
     path.write_bytes("\n".join(lines).encode("utf-8", "surrogateescape"))
@@ -111,25 +116,28 @@ def approve(repo, spec, slice_name, base, reviewers, calls, draft_pr):
 
 
 def current(repo):
-    """The newest approval on this branch. One that has reached the main branch belongs to a finished slice."""
+    """The newest approval of this branch, with every other one it holds, whatever branch or slice they name.
+    One that has reached the main branch belongs to a finished slice."""
     branch, main = repo.branch(), repo.main()
     spent = ["--not", main] if main and main != branch else []
-    log = repo.git("log", "-z", "--format=%H%n%B", "--grep=^Nen-Slice: ", "HEAD", *spent)
+    log = repo.git("log", "-z", "--topo-order", "--format=%H%n%B", "--grep=^Nen-Slice: ", "HEAD", *spent)
     found = []
     for entry in filter(None, log.split("\0")):
         commit, message = entry.split("\n", 1)
         about = trailers(message)
-        if about.get("Nen-Branch") != branch:
-            continue
         spec, _, slice_name = about["Nen-Slice"].partition("#")
         commands = finish_line(repo.show(commit, spec) or "", slice_name or None)
         if digest(commands) != about.get("Nen-Finish"):
             raise CouldNot(f"the approval {commit[:12]} does not match the finish line in its own commit")
-        found.append(Vow(spec, slice_name, about.get("Nen-Base", ""), commands, commit))
-    if not found:
+        prepare = settings.parse(repo.show(commit, "nen.toml") or "").prepare
+        found.append(Vow(spec, slice_name, about.get("Nen-Base", ""), commands, commit, prepare, about.get("Nen-Branch")))
+    vow = next((one for one in found if one.branch == branch), None)
+    if not vow:
+        if repo.git("rev-parse", "--is-shallow-repository") == "true":
+            raise CouldNot("this clone is shallow and shows no approval: run `git fetch --unshallow`, then try again")
         raise CouldNot(f"nothing is approved on branch {branch}: run `nen begin <spec>`")
-    vow = found[0]
-    vow.earlier = [old.commands for old in found[1:] if old.name == vow.name]
+    vow.earlier = [one for one in found if one is not vow]
     if not repo.commit(vow.base) or not repo.holds(vow.base):
-        raise CouldNot(f"the approved base {vow.base[:12]} is unknown here, or not part of this branch")
+        raise CouldNot(f"the approved base {vow.base[:12]} is not part of this branch, or is out of sight in a shallow "
+                       "clone, which `git fetch --unshallow` mends")
     return vow

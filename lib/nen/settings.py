@@ -16,11 +16,17 @@ class Settings:
 
 def load(root):
     try:
-        with open(root / "nen.toml", "rb") as source:
-            found = tomllib.load(source)
+        return parse((root / "nen.toml").read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Settings()
-    except (OSError, ValueError) as error:
+    except (OSError, UnicodeDecodeError) as error:
+        raise CouldNot(f"nen.toml cannot be read: {error}")
+
+
+def parse(text):
+    try:
+        found = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
         raise CouldNot(f"nen.toml cannot be read: {error}")
     unknown = sorted(set(found) - {"prepare", "limit"})
     if unknown:

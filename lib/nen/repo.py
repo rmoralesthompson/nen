@@ -1,4 +1,5 @@
 # Everything nen asks of git.
+import json
 import os
 import subprocess
 import tempfile
@@ -78,13 +79,34 @@ class Repo:
         parts = self.git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").split("\0")
         return [part[3:] for part in parts if part]
 
-    def content_tree(self):
-        """The tree the work would have if it were all committed. The real index is not touched."""
-        with tempfile.TemporaryDirectory(prefix="nen-index-") as scratch:
-            env = environment(GIT_INDEX_FILE=str(Path(scratch) / "index"))
-            self.git("read-tree", "HEAD", env=env)
-            self.git("add", "--all", "--", ":/", env=env)
-            return self.git("write-tree", env=env)
+    def submodules(self, commit):
+        rows = self.git("ls-tree", "-r", "-z", commit).split("\0")
+        return [row.split("\t", 1)[1] for row in rows if row.startswith("160000 ")]
+
+
+class Snapshots:
+    """The tree the work would have if it were all committed. Neither the person's index nor the object store is
+    written: an untracked file may be large, or a secret, and git would keep it."""
+
+    def __init__(self, repo):
+        self.repo, self.folder = repo, tempfile.TemporaryDirectory(prefix="nen-index-")
+
+    def __enter__(self):
+        objects = Path(self.folder.name) / "objects"
+        objects.mkdir()
+        real = self.repo.git("rev-parse", "--path-format=absolute", "--git-path", "objects")
+        self.env = environment(GIT_INDEX_FILE=str(Path(self.folder.name) / "index"), GIT_OBJECT_DIRECTORY=str(objects),
+                               GIT_ALTERNATE_OBJECT_DIRECTORIES=json.dumps(real, ensure_ascii=False))
+        return self
+
+    def __exit__(self, *_):
+        self.folder.cleanup()
+
+    def tree(self):
+        self.repo.git("read-tree", "HEAD", env=self.env)
+        self.repo.git("add", "--all", "--", ":/", env=self.env)
+        return self.repo.git("write-tree", env=self.env)
 
     def changed(self, before, after):
-        return self.git("diff-tree", "-r", "-z", "--name-only", before, after).rstrip("\0").split("\0")
+        names = self.repo.git("diff-tree", "-r", "-z", "--name-only", before, after, env=self.env)
+        return names.rstrip("\0").split("\0")

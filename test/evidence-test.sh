@@ -43,6 +43,9 @@ git checkout -q --detach; want 2 "a detached HEAD has no branch to be approved" 
 git checkout -q work; git checkout -q main; git merge -q work; git checkout -q work
 want 2 "an approval that is already on main is spent" "$NEN" ready
 
+git clone -q --depth 1 -b work "file://$SCRATCH/approval" "$SCRATCH/shallow"; cd "$SCRATCH/shallow"
+want 2 "a shallow clone that does not reach the approval's base" "$NEN" ready; says "a shallow clone" "--unshallow"
+
 repo dirtyspec 'true'; echo >> spec.md
 want 2 "begin refuses a spec with uncommitted changes" "$NEN" begin spec.md --slice S1
 repo staged 'true'; echo mine > mine.txt; git add mine.txt
@@ -74,8 +77,15 @@ want 2 "a deleted spec is never green" "$NEN" ready
 repo again 'false'; sed -i.bak 's/^false$/true/' spec.md && rm spec.md.bak && commit
 want 0 "a second approval" "$NEN" begin spec.md --slice S1
 want 0 "the newest approval counts" "$NEN" ready
-says "a second approval is never silent" "approved 2 times"
-says "and shows what was dropped" "earlier: false"
+says "a second approval is never silent" "2 approvals"
+says "and shows what was dropped" "false"
+repo label 'false'; sed -i.bak 's/^## Slices/S2:\n\n```sh\ntrue\n```\n\n## Slices/' spec.md && rm spec.md.bak && commit
+"$NEN" begin spec.md --slice S2 >/dev/null; want 0 "another slice approved over a red one" "$NEN" ready
+says "is not silent" "spec.md#S1: false"
+repo copy 'false'; sed 's/^false$/true/' spec.md > spec2.md; commit; "$NEN" begin spec2.md --slice S1 >/dev/null
+want 0 "a copy of the spec approved over a red one" "$NEN" ready; says "is not silent" "spec.md#S1: false"
+repo rename 'false'; git checkout -q -b work-2; sed -i.bak 's/^false$/true/' spec.md && rm spec.md.bak; commit; "$NEN" begin spec.md --slice S1 >/dev/null
+want 0 "the same on a new branch" "$NEN" ready; says "is not silent" "spec.md#S1: false"
 
 mkdir "$SCRATCH/grammar" && cd "$SCRATCH/grammar" && git init -q -b main . && git config user.name t && git config user.email t@example.invalid
 try() { printf '%s\n' "$2" > "$1.md"; git add -A; git commit -q -m "$1"; want 2 "begin refuses: $1" "$NEN" begin "$1.md" --slice S1; }
@@ -93,6 +103,10 @@ try not-shell $'## Done is\n\nS1:\n\n```sh\necho "open\n```'
 try continued $'## Done is\n\nS1:\n\n```sh\ntrue \\\n  false\n```'
 printf '## Done is\n\n```sh\ntrue\n```\n' > one.md; git add -A; git commit -q -m one
 want 0 "a spec with one block needs no slice" "$NEN" begin one.md
+
+printf '## Done is\n\n```sh\n# first\ntrue\n```\n' > notitle.md; git add -A; git commit -q -m notitle
+want 0 "a comment in the block is not taken for the title" "$NEN" begin notitle.md
+want 2 "a slice label that is not there" "$NEN" begin one.md --slice S9
 
 echo "  the base"
 repo base 'test "$NEN_BRANCH" = work' 'test "$(git rev-parse "$NEN_BASE")" = "$(git rev-parse main)"' 'test -z "${GIT_DIR:-}"'
@@ -116,11 +130,21 @@ echo "  the fresh checkout"
 repo local 'test -f tool'; printf 'tool\n' > .gitignore; commit; touch tool
 want 0 "a file only on this machine passes check" "$NEN" check
 want 1 "and fails ready" "$NEN" ready
+repo sparse 'test ! -e broken/marker'; mkdir broken; touch broken/marker; commit
+want 1 "red in the whole tree" "$NEN" ready
+git sparse-checkout set --no-cone '/*' '!/broken/' 2>/dev/null; holds "the working copy is sparse" test ! -e broken
+want 1 "a sparse working copy does not hide files from ready" "$NEN" ready --again
+holds "and stays sparse" test ! -e broken
+repo module 'test -f dep/f'; git init -q "$SCRATCH/dep" && (cd "$SCRATCH/dep" && touch f && git add f && git -c user.name=t -c user.email=t@e.invalid commit -q -m f)
+git -c protocol.file.allow=always submodule --quiet add "$SCRATCH/dep" dep; commit
+want 0 "a submodule in the working copy" "$NEN" check
+want 2 "a submodule missing from the fresh checkout is not red" "$NEN" ready; says "it names the submodule" "dep"
 repo untracked 'true'; touch stray.txt
 want 0 "ready with a stray file" "$NEN" ready; says "ready names what it did not test" "stray.txt"
 repo prepare 'test -f built'; printf 'built\n' > .gitignore; printf 'prepare = "touch built"\n' > nen.toml; commit
-want 0 "prepare runs first" "$NEN" ready
-printf 'prepare = "false"\n' > nen.toml; commit
+want 2 "a prepare that nobody approved" "$NEN" ready; says "it is shown" "touch built"
+"$NEN" begin spec.md --slice S1 >/dev/null; want 0 "prepare runs first" "$NEN" ready
+printf 'prepare = "false"\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
 want 2 "a failed prepare is not red" "$NEN" ready; says "a failed prepare" "prepare"
 printf 'prepair = "true"\n' > nen.toml; commit
 want 2 "a misspelt setting" "$NEN" ready; says "a misspelt setting" "prepair"
@@ -150,12 +174,28 @@ holds "ready does not borrow from check" test "$(wc -l < "$SCRATCH_LOG")" -eq 2
 holds "a result is tied to all it depends on" python3 -B - "$ROOT/lib" <<'P'
 import sys; sys.path.insert(0, sys.argv[1])
 from nen import evidence
-ways = [("ready", "t", "b", ["c"], "p"), ("check", "t", "b", ["c"], "p"), ("ready", "u", "b", ["c"], "p"),
-        ("ready", "t", "a", ["c"], "p"), ("ready", "t", "b", ["d"], "p"), ("ready", "t", "b", ["c"], "q")]
+ways = [("ready", "t", "b", ["c"], "p", "x"), ("check", "t", "b", ["c"], "p", "x"), ("ready", "u", "b", ["c"], "p", "x"),
+        ("ready", "t", "a", ["c"], "p", "x"), ("ready", "t", "b", ["d"], "p", "x"), ("ready", "t", "b", ["c"], "q", "x"), ("ready", "t", "b", ["c"], "p", "y")]
 keys = {evidence.key(*way) for way in ways}
+evidence.platform.machine = lambda: "another"
+keys.add(evidence.key(*ways[0]))
 evidence.version = lambda: "another"
-assert len(keys | {evidence.key(*ways[0])}) == len(ways) + 1
+keys.add(evidence.key(*ways[0]))
+assert len(keys) == len(ways) + 2
 P
+repo twice 'no-such-program-here'; want 2 "could not verify, once" "$NEN" ready; want 2 "and again" "$NEN" ready
+repo lucky 'test -n "${LUCKY:-}"'; want 1 "red" "$NEN" ready; want 0 "green on another try" env LUCKY=1 "$NEN" ready
+says "the red one is not forgotten" "red before"
+want 0 "nor when it is reused" "$NEN" ready; says "the red one is still told" "red before"
+want 0 "nor when it runs once more" env LUCKY=1 "$NEN" ready --again; says "the red one is told for good" "red before"
+repo later 'a-tool-for-later'; want 2 "before the program is there" "$NEN" ready
+mkdir "$SCRATCH/later-bin"; ln -s "$(type -P true)" "$SCRATCH/later-bin/a-tool-for-later"
+want 0 "an answer of 2 is not kept" env PATH="$SCRATCH/later-bin:$PATH" "$NEN" ready
+repo message 'git log -1 --format=%s | grep -v WIP'; want 0 "green for a commit" "$NEN" ready
+git commit -q --allow-empty -m WIP; want 1 "another commit of the same tree is run itself" "$NEN" ready
+repo private 'true'; head -c 300000 /dev/urandom > secret.env; before=$(git count-objects | cut -d' ' -f1)
+want 0 "check with an untracked file" "$NEN" check
+holds "does not store it in the repository" test "$(git count-objects | cut -d' ' -f1)" -eq "$before"
 repo red 'false'; want 1 "red once" "$NEN" ready; want 1 "red is never reused as anything else" "$NEN" ready
 repo moving 'echo x >> data.txt'; want 2 "check, when files change under it" "$NEN" check; says "it names the file" "data.txt"
 want 0 "json" "$NEN" ready --json
@@ -164,10 +204,12 @@ holds "json is one document with the tree" python3 -c 'import json,sys; d=json.l
 echo "  stopping"
 repo stopped 'touch "$SCRATCH_LOG.started"; sleep '"32.$$"; rm -f "$SCRATCH_LOG.started"
 start() { rm -f "$SCRATCH_LOG.started"; "$NEN" ready >/dev/null 2>&1 & pid=$!; for _ in $(seq 100); do [ -f "$SCRATCH_LOG.started" ] && return; sleep 0.1; done; fail "ready did not start"; }
-start; kill -TERM $pid; wait $pid; got=$?
-holds "a stopped ready could not verify (exit $got)" test "$got" -eq 2
-holds "a stopped ready leaves no checkout" test "$(checkouts)" -eq 1
-holds "a stopped ready leaves no files" test -z "$(ls -A "$TMPDIR")"
+for sign in TERM HUP QUIT; do
+  start; kill -$sign $pid; wait $pid; got=$?
+  holds "ready stopped by $sign could not verify (exit $got)" test "$got" -eq 2
+  holds "ready stopped by $sign leaves no checkout" test "$(checkouts)" -eq 1
+  holds "ready stopped by $sign leaves no files" test -z "$(ls -A "$TMPDIR")"
+done
 if pgrep -f "^sleep 32.$$\$" >/dev/null; then fail "a stopped ready left its command running"; pkill -f "^sleep 32.$$\$"; else pass; fi
 start; first=$pid; start
 holds "two runs do not clear each other's checkout" test "$(checkouts)" -eq 3

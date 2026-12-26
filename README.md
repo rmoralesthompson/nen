@@ -48,16 +48,19 @@ nen ready                                 # run it in a fresh checkout of the la
 
 `ready` is the one that counts. A file you forgot to commit passes `check` and fails `ready`.
 
-- **The approval is a commit.** Editing the finish line afterwards cannot make a branch green. Approving it again can, and every
-  later result shows what the earlier one said.
-- **A green result is kept for that exact tree** and not run again; `--again` runs it anyway.
-- **Commands** run in `bash` with `-euo pipefail`, one after another, and get `NEN_BRANCH` and `NEN_BASE`.
-- **A stopped run cleans up after itself.** One killed outright cannot, so the next `nen ready` clears its checkout.
+- **The approval is a commit.** Editing the finish line or `prepare` afterwards cannot make a branch green. Approving again can, and
+  every later result shows what the other approvals said.
+- **A green result is kept for that exact commit** and not run again; `--again` runs it anyway. If the same commit was red before,
+  the result says so.
+- **Commands** run in `bash` with `-euo pipefail`, one after another, and get `NEN_BRANCH` and `NEN_BASE`. They also inherit your
+  environment: a variable that skips slow tests skips them here too.
+- **A stopped run cleans up after itself.** One killed outright cannot: its command may run on, and the next `nen ready` clears its checkout.
+- **Submodules** are not in a fresh checkout. Fetch them in `prepare`.
 
 An optional `nen.toml` at the root:
 
 ```toml
-prepare = "make bootstrap"   # run first in the fresh checkout
+prepare = "make bootstrap"   # run first in the fresh checkout; part of what you approve
 limit = "10m"                # for each command
 ```
 
@@ -69,4 +72,4 @@ What Nen cannot tell you is whether the finish line was worth approving, or whet
 bash test/run.sh
 ```
 
-Runs every test script, in under a minute. `size-test` holds the code to the limits in the design.
+Runs every test script, in about a minute. `size-test` holds the code to the limits in the design.

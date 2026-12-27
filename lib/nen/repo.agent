@@ -149,11 +149,11 @@ fn holds(r: Repo, commit: string) -> Result<bool> @effects(env, exec) {
   return ok(found.code == 0);
 }
 
-// The branch that slices merge into, or "".
+// The branch that slices merge into, or "". Its whole name, because a local branch may be named `origin/main`.
 fn mainOf(r: Repo) -> Result<string> @effects(env, exec) {
   const head = "refs/remotes/origin/HEAD";
-  const remote = try ask(r.root, ["symbolic-ref", "--quiet", "--short", head]);
-  for name in [chomp(remote.out), "origin/main", "origin/master", "main", "master"] {
+  const remote = try ask(r.root, ["symbolic-ref", "--quiet", head]);
+  for name in [chomp(remote.out), "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"] {
     if name != "" && try commitOf(r, name) != "" {
       return ok(name);
     }

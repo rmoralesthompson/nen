@@ -127,7 +127,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
   notes = list.flatten([changes, notes, told(title, moved)]);
   const doubt = if_(len(changes) + len(moved) > 0, ["could not verify"], []);
   const answer = worst(list.concat(list.map(results, (one: Outcome) => one.answer), doubt));
-  const was = [Earlier(answer: old.record.answer, at: old.record.at)];
+  const was = [Earlier(answer: old.record.answer, at: old.record.at, why: "")];
   const failed = old.found && old.record.answer != "green";
   const before = list.concat(old.record.before, if_(failed, was, []));
   const record = Record(
@@ -162,7 +162,7 @@ fn finish(job: Job, record: Record) -> Result<int> {
     io.println(note);
   }
   for old in record.before {
-    io.println("the same commit was " + old.answer + " before, at " + old.at);
+    io.println("the same commit was " + toldOf(old));
   }
   io.println(record.answer + ": " + record.operation + " of " + record.slice + ", commit " + strings.substring(record.commit, 0, 12) + ", tree " + strings.substring(record.tree, 0, 12));
   return ok(codeOf(record.answer));

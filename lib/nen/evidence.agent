@@ -19,6 +19,11 @@ struct Outcome {
 struct Earlier {
   answer: string;
   at: string;
+  why: string;
+}
+
+fn toldOf(old: Earlier) -> string {
+  return old.answer + " before, at " + old.at + if_(old.why == "", "", ": " + old.why);
 }
 
 struct Record {

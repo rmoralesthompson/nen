@@ -56,7 +56,6 @@ fn settings(text: string) -> Result<Settings> {
   const parts = strings.split(list.join(folders, "/"), "/");
   const odd = list.filter(parts, (p: string) => p == "" || p == "." || p == ".." || strings.hasPrefix(p, "-"));
   try refuse(len(odd) > 0, "nen.toml: specs is one or more folders of this repository, with spaces between them");
-  try reviewers(strings.fields(readers));
   const most = strings.parseInt(reviewTokens);
   try refuse(!only(reviewTokens, "0123456789") || !most.ok, "nen.toml: review_tokens is a whole number");
   return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, reviewers: strings.fields(readers), reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: most.value));

@@ -8,6 +8,7 @@
 - AgentScript for everything but `bin/nen`, which finds or builds the program, and the tests. No packages from elsewhere. No network in tests.
 - `ags fmt -w` formats a file. The language: `docs/spec.md` and `docs/stdlib.md` in the agent-script repository.
 - Build for Go, not native: there a failed write to standard output exits 1, which would read as red.
+- Twelve functions that decide an answer carry Read Receipts (`@assumes`) of what they rely on in Nen. `E-STALE` means that such an interface changed: read the change and the function named, then run `bash test/receipts.sh`. Never run it only to get a build.
 - A top-level `const` in `lib/nen/` checks but does not build (seen with agent-script `20860af`). Use a literal or a function.
 - This repository is public: nothing about private repositories, people or machines goes in it.
 - A person merges.

@@ -88,6 +88,9 @@ context_caps() {
   tell PostToolUse other "$log"; says "each session hears of it" 250000
   spoke 900000 '{"isSidechain":true}'; tell PostToolUse s "$log"; quiet "a subagent's answer is not counted"
   spoke 325000; spoke 15 '{"message":{"model":"<synthetic>","usage":{"input_tokens":0}}}'; tell UserPromptSubmit s "$log"; holds "the hard cap is told, whatever Claude Code itself wrote after it" test "$(field '"325000" in d["systemMessage"] and d["hookSpecificOutput"]["hookEventName"]')" = UserPromptSubmit
+  local n; for n in $(seq 2100); do echo '{"type":"progress"}'; done >> "$log"; tell PostToolUse s "$log"; quiet "a long stretch without an answer is no shorter conversation"
+  cp "$log" "$log.far"; for n in $(seq 50); do spoke 9 '{"isSidechain":true}'; done; tell PostToolUse s "$log"; holds "nor is one that only subagents spoke in" test $? -eq 2; mv "$log.far" "$log"
+  spoke 325000; tell PostToolUse s "$log"; quiet "and the same cap is not told twice"
   spoke 20000; tell PostToolUse s "$log"; quiet "a conversation that was made shorter"
   spoke 260000; tell PostToolUse s "$log"; says "hears of the soft cap again" 250000
   printf 'context_soft = "10"\ncontext_hard = "300000"\n' > nen.toml; tell PostToolUse mine "$log"; says "the caps are those of nen.toml" "soft cap of 10"
@@ -117,6 +120,8 @@ kickoff_check() {
   second=$(write s update --next "the next step"); text=$("$NEN" handoff kickoff)
   tell Stop s "$log" "$(sed '$d' <<<"$text")"; says "one that was cut short does not pass" '"block"'
   tell Stop s "$log" "$(sed 1d <<<"$text")"; says "nor one that lost its first line" '"block"'
+  tell Stop s "$log" "$(sed 2,7d <<<"$text")"; says "nor one that lost what is between it and the handoff" '"block"'
+  tell Stop s "$log" "$(grep -v '^Written on' <<<"$text")"; says "or a line of that" '"block"'
   tell Stop s "$log" "$(sed 's/where it/where  it/' <<<"$text")" '{"stop_hook_active":true}'; holds "the second time the person is told" test "$(field '"decision" not in d and d["systemMessage"].count("'"$second"'")')" = 1
   tell Stop s "$log" "all done"; quiet "and it ends there"
 
@@ -126,7 +131,12 @@ kickoff_check() {
   first=$(echo x | write s create --title Theirs --details -); write other update "$first" --next theirs >/dev/null; tell Stop s "$log" "all done"; quiet "nor one that another session took on"
   echo x | write s create --title Broken --details - >/dev/null; echo broken > handoff/20260101T000000Z-x.md; tell Stop s "$log" "all done"; says "one that cannot be told is not passed over" "could not tell"; rm handoff/20260101T000000Z-x.md
   mkdir "$SCRATCH/y"; first=$(echo x | write s create --title Elsewhere --details -); cd "$SCRATCH/y" || exit 1; tell Stop s "$log" "all done"; says "a handoff in another folder than the session's counts" "$first"
-  cd "$SCRATCH/x" || exit 1; out=$(echo x | CLAUDE_CODE_SESSION_ID=s XDG_STATE_HOME=/dev/null "$NEN" handoff create --title Unwatched --details - 2>&1); holds "a handoff is written also where no state can be" test $? -eq 0; says "and that nothing will check is said" "nothing will check"
+  # Two are owed: one is missing, and one cannot be told.
+  git init -q "$SCRATCH/z"; cd "$SCRATCH/z" || exit 1; echo /handoff/ > .gitignore; second=$(echo x | write s create --title Doubtful --details -); echo broken > handoff/20260101T000000Z-x.md
+  cd "$SCRATCH/x" || exit 1; echo x | write s create --title Missing --details - >/dev/null; text=$("$NEN" handoff kickoff "$(ls handoff/*-missing.md)"); tell Stop s "$log" "all done"; says "the missing one is asked for" '"block"'
+  tell Stop s "$log" "$text" '{"stop_hook_active":true}'; holds "and the person hears of the doubtful one" test "$(field '"could not tell" in d["systemMessage"] and "'"$second"'" in d["systemMessage"]')" = True
+  tell Stop s "$log" "all done"; quiet "once"
+  out=$(echo x | CLAUDE_CODE_SESSION_ID=s XDG_STATE_HOME=/dev/null "$NEN" handoff create --title Unwatched --details - 2>&1); holds "a handoff is written also where no state can be" test $? -eq 0; says "and that nothing will check is said" "nothing will check"
 }
 
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }

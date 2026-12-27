@@ -252,6 +252,8 @@ stopping() {
   kill -TERM $first $pid; wait $first $pid
   start; kill -KILL $pid; wait $pid 2>/dev/null; sleep 1
   if pgrep -f "^sleep 32.$$\$" >/dev/null; then fail "a killed ready left its command running"; pkill -f "^sleep 32.$$\$"; else pass; fi
+  local both; both=$PWD; repo vanished 'rm -rf "$(dirname "$PWD")"; touch "$SCRATCH_LOG.started"; sleep '"32.$$"; start; kill -TERM $pid; wait $pid
+  holds "a stopped run whose folder is gone leaves git nothing either" test "$(checkouts)" -eq 1; cd "$both"
   printf 'limit = "1s"\n' > nen.toml; commit
   mkdir "$TMPDIR/nen-ready-9"; touch "$TMPDIR/nen-ready-9/lock"; want 2 "ready after one that was killed outright" "$NEN" ready
   holds "the next run clears a killed one's checkout" test "$(checkouts)" -eq 1
@@ -271,7 +273,7 @@ the_environment() {
   mkdir "$SCRATCH/bare" && ln -s "$(type -P bash)" "$SCRATCH/bare/bash"
   want 2 "doctor without git" env PATH="$SCRATCH/bare" "$NEN" doctor; says "doctor names what is missing" "git is missing"
   want 0 "commands" "$NEN" commands
-  for verb in begin check ready review doctor commands; do says "commands lists $verb" "$verb"; done
+  for verb in begin check ready review draft doctor commands; do says "commands lists $verb" "$verb"; done
   ln -s "$NEN" "$SCRATCH/linked"; want 0 "it runs through a link" "$SCRATCH/linked" --help
   local broken=$SCRATCH/broken; mkdir "$broken"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$broken/"
   sed -i.bak 's/const code = answer();/const code = answer(); const crash = sys.args()[len(sys.args())];/' "$broken/lib/main.agent"

@@ -98,6 +98,12 @@ the_calls() {
   git rebase -q --signoff main; want 2 "nor do other words in the approval" "$NEN" review; spent "a reworded approval" 1
   sleep 1; "$NEN" begin spec.md --slice S1 --reviewer fable:medium >/dev/null; want 0 "a new approval does" "$NEN" review; says "and is not silent" "2 approvals"; spent "a new approval" 2
 
+  change quick --reviewer fable:medium; "$NEN" review >/dev/null 2>&1; local said=$(grep -m1 '^\*\*Approved' spec.md)
+  # A second approval within the same second reads the same in the spec.
+  "$NEN" begin spec.md --slice S1 --reviewer fable:medium >/dev/null; sed -i.bak "s/^\*\*Approved.*/$said/" spec.md; rm spec.md.bak; git add spec.md; git commit -q --amend --no-edit
+  holds "two approvals read the same" test "$(grep '^\*\*Approved' spec.md | sort -u | wc -l)" -eq 1 -a "$(grep -c '^\*\*Approved' spec.md)" -eq 2
+  want 0 "two approvals in one second" "$NEN" review --again; spent "have their own calls" 2
+
   change race --reviewer fable:medium --reviewer opus:low --review-calls 1; act 'sleep 1; says; ends'
   want 2 "two reviewers and one call" "$NEN" review; spent "two that race for one call" 1
   change default --reviewer fable:medium --reviewer opus:low; want 0 "without --review-calls there is one for each" "$NEN" review; spent "one for each" 2
@@ -108,6 +114,10 @@ the_calls() {
   act 'says; ends'; want 0 "a second opinion" "$NEN" review --again; says "does not hide the first" "was red before"
   change kept --reviewer fable:medium --review-calls 2; act 'verdict=unsound; says; ends'; "$NEN" review >/dev/null 2>&1; act 'exit 1'
   want 2 "a second call that comes to nothing" "$NEN" review --again; want 1 "leaves the finished review" "$NEN" review; says "and is not hidden" "was could not verify before"
+
+  change cut --reviewer fable:medium --review-calls 2; "$NEN" review >/dev/null 2>&1; act 'touch "$STUB/started"; sleep 43.7'
+  "$NEN" review --again >/dev/null 2>&1 & local pid=$!; for _ in $(seq 100); do [ -f "$STUB/started" ] && break; sleep 0.1; done; kill -TERM $pid; wait $pid
+  want 2 "after a stopped second call" "$NEN" review --again; says "the last call is the stopped one" "stopped before"; holds "not the finished one" test "$(grep -c 'nothing blocking' <<<"$out")" -eq 0
 
   change failing --reviewer fable:medium; act 'error=true; tokens=0; says "<synthetic>"; ends; exit 1'
   want 2 "an error that cost nothing" "$NEN" review; act 'says; ends'; want 0 "leaves its call" "$NEN" review
@@ -186,13 +196,14 @@ what_it_gets() {
 the_reviewers() {
   change named --reviewer fable:medium
   want 2 "one that was not approved" "$NEN" review --reviewer opus:max; spent "not approved" 0
-  local bad; for bad in opusplan:low default:low "best[1m]:low" $'fable\x01:low' fable fable: :low fable:huge "fable:low x" -x:low "a b:low"; do want 64 "begin refuses the reviewer $bad" "$NEN" begin spec.md --slice S1 --reviewer="$bad"; done
+  local bad; for bad in Opus:low "[1m]:low" :low claude-opus:low Claude-Opus-5-6:low opusplan:low default:low "best[1m]:low" $'fable\x01:low' fable fable: fable:huge "fable:low x" -x:low "a b:low"; do want 64 "begin refuses the reviewer $bad" "$NEN" begin spec.md --slice S1 --reviewer="$bad"; done
   want 64 "and one named twice" "$NEN" begin spec.md --slice S1 --reviewer opus:low --reviewer opus:low
   change nobody; want 2 "nobody is approved" "$NEN" review
   printf 'reviewers = "fable:medium opus:low"\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
   want 0 "those that nen.toml names" "$NEN" review; spent "nen.toml" 2
   printf 'reviewers = "sonnet:low"\n' > nen.toml; commit; "$NEN" review >/dev/null 2>&1; holds "the approval counts, not a later nen.toml" test "$(grep -c sonnet "$STUB/calls")" -eq 0
   printf 'reviewers = "fable"\n' > nen.toml; commit; want 2 "a reviewer in nen.toml that does not read" "$NEN" begin spec.md --slice S1
+  want 0 "is no matter when another is named" "$NEN" begin spec.md --slice S1 --reviewer fable:medium; want 0 "nor for what was approved" "$NEN" check
 }
 
 the_base() {
@@ -231,6 +242,7 @@ the_base() {
   "$NEN" review >/dev/null 2>&1; holds "all of the slice is read, from the approved base" grep -qxF '+the-change' "$STUB/brief"
   change ahead --reviewer fable:medium; git update-ref -d refs/remotes/origin/main; echo later > later.txt; commit; "$NEN" begin spec.md --slice S1 --base main --reviewer fable:medium >/dev/null
   git branch -q -f main HEAD~1; want 0 "a local main on the slice's own commits" "$NEN" review; holds "hides none of them" grep -qxF '+the-change' "$STUB/brief"
+  change alias --reviewer fable:medium; echo later > later.txt; commit; git branch -q origin/main HEAD~1; want 0 "a local branch named as the fetched main" "$NEN" review 2>/dev/null; holds "hides nothing either" grep -qxF '+the-change' "$STUB/brief"
   change onmain --reviewer fable:medium; git checkout -q main; git reset -q --hard "$(git rev-parse work)"
   "$NEN" begin spec.md --slice S1 --base HEAD~1 --reviewer fable:medium >/dev/null; git update-ref -d refs/remotes/origin/main; want 0 "a slice on the main branch itself" "$NEN" review; holds "is read from its approved base" grep -qxF '+the-change' "$STUB/brief"
 }

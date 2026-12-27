@@ -32,7 +32,11 @@ fn routing() -> []string {
 
 // Runs one of nen's own helpers. /usr/bin/env finds it on the caller's PATH, which the runtime does not do.
 fn call(c: process.Command, name: string) -> Result<Done> @effects(env, exec) {
-  const o = try process.runInheriting(process.within(c, 1h), routing());
+  return callWithin(c, name, 1h);
+}
+
+fn callWithin(c: process.Command, name: string, limit: duration) -> Result<Done> @effects(env, exec) {
+  const o = try process.runInheriting(process.within(c, limit), routing());
   const full = o.termination == "output-limit";
   try refuse(o.termination != "exited" && !full, name + " did not finish: " + o.termination);
   try refuse(o.exitCode == 127 && !full, name + " did not run: " + strings.trim(bytes.toString(o.stderr)));
@@ -149,11 +153,17 @@ fn holds(r: Repo, commit: string) -> Result<bool> @effects(env, exec) {
   return ok(found.code == 0);
 }
 
-// The branch that slices merge into, or "".
+// The branch that slices merge into, or "". Its whole name, because a local branch may be named `origin/main`.
 fn mainOf(r: Repo) -> Result<string> @effects(env, exec) {
   const head = "refs/remotes/origin/HEAD";
-  const remote = try ask(r.root, ["symbolic-ref", "--quiet", "--short", head]);
-  for name in [chomp(remote.out), "origin/main", "origin/master", "main", "master"] {
+  const remote = try ask(r.root, ["symbolic-ref", "--quiet", head]);
+  for name in [
+    chomp(remote.out),
+    "refs/remotes/origin/main",
+    "refs/remotes/origin/master",
+    "refs/heads/main",
+    "refs/heads/master"
+  ] {
     if name != "" && try commitOf(r, name) != "" {
       return ok(name);
     }

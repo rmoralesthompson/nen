@@ -104,7 +104,8 @@ fn reviewers(asked: []string) -> Result<int> {
     try visible(asked[i], "a reviewer");
     const name = strings.split(model, "[")[0];
     const family = list.contains(["fable", "opus", "sonnet", "haiku"], name);
-    try refuse(!family && only(name, "abcdefghijklmnopqrstuvwxyz"), name + " does not say which model has to answer: name fable, opus, sonnet, haiku or a full model id");
+    const id = name == strings.toLower(name) && !only(strings.replace(name, "-", "a"), "abcdefghijklmnopqrstuvwxyz") && name != "";
+    try refuse(!family && !id, name + " does not say which model has to answer: name fable, opus, sonnet, haiku or a full model id");
     try refuse(
       list.contains(list.take(asked, i), asked[i]),
       asked[i] + " is named twice"
@@ -156,7 +157,7 @@ fn isAncestor(r: Repo, old: string, new_: string) -> Result<bool> @effects(env, 
 // taken in since. Only as last fetched: anyone here can move a local one onto the slice's own commits, and so hide them.
 fn movedBase(r: Repo, now: Approval) -> Result<string> @effects(env, exec) {
   const trunk = try mainOf(r);
-  if trunk == "" || try commitOf(r, "refs/remotes/" + trunk) == "" {
+  if !strings.hasPrefix(trunk, "refs/remotes/") {
     return ok(now.base);
   }
   const shared = chomp((try ask(r.root, ["merge-base", trunk, "HEAD"])).out);
@@ -332,7 +333,10 @@ fn keepReview(s: Subject, old: Filed, it: Review) -> Result<int> @effects(fs) {
   let keeps = it;
   if it.answer == "could not verify" && old.found {
     keeps = old.review;
-    keeps.before = list.concat(keeps.before, [Earlier(answer: it.answer, at: it.at)]);
+    keeps.before = list.concat(
+      keeps.before,
+      [Earlier(answer: it.answer, at: it.at, why: it.why)]
+    );
   }
   return file(s, keeps);
 }
@@ -363,7 +367,12 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   const was = try standing(s, reviewer, false);
   const taken = reserve(s, reviewer, 1);
   if !taken.ok {
-    return err(str(taken.error) + if_(was.found, "; the last one, at " + was.review.at + ": " + was.review.why, ""));
+    // The newest call may be one that came to nothing, which its finished review holds. Both may be of one second.
+    let end = Earlier(answer: was.review.answer, at: was.review.at, why: was.review.why);
+    for old in was.review.before {
+      end = if_(old.at >= end.at, old, end);
+    }
+    return err(str(taken.error) + if_(was.found, "; the last one, at " + end.at + ": " + end.why, ""));
   }
   io.eprintln("▸ " + reviewer + " reads commit " + strings.substring(s.commit, 0, 12) + ", for at most " + str(s.config.reviewLimit) + " s");
   const log = s.logs + "/" + str(i) + ".jsonl";
@@ -379,7 +388,7 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
     |> process.withGrace(5s)
     |> process.within(duration_(s.config.reviewLimit));
   const started = try time.now();
-  const earlier = [Earlier(answer: was.review.answer, at: was.review.at)];
+  const earlier = [Earlier(answer: was.review.answer, at: was.review.at, why: was.review.why)];
   const blank_ = Review(
     key: key,
     reviewer: reviewer,
@@ -469,6 +478,12 @@ fn readings(s: Subject, asked: []string) -> []Review @effects(env, exec, fs, tim
   return all_;
 }
 
+// What a review of this commit is about, before anything is made for it.
+fn subjectOf(r: Repo, now: Approval, commit: string, again: bool) -> Result<Subject> @effects(env, exec, fs) {
+  try fs.mkdirAll(reviewsIn(r));
+  return ok(Subject(repo: r, now: now, commit: commit, tree: try git(r.root, ["rev-parse", commit + "^{tree}"]), base: try movedBase(r, now), diff: "", folder: "", logs: "", config: try settings((try show(r, now.commit, "nen.toml")).text), again: again));
+}
+
 fn review(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   const r = try open(job.cwd);
   const vow = try current(r);
@@ -480,20 +495,10 @@ fn review(job: Job) -> Result<int> @effects(env, exec, fs, time) {
     try refuse(!list.contains(now.reviewers, one), one + " is not approved for this slice, which names " + list.join(now.reviewers, ", "));
   }
   const commit = try commitOf(r, "HEAD");
-  const base = try movedBase(r, now);
-  try fs.mkdirAll(reviewsIn(r));
-  let s = Subject(
-    repo: r,
-    now: now,
-    commit: commit,
-    tree: try git(r.root, ["rev-parse", commit + "^{tree}"]),
-    base: base,
-    diff: "",
-    folder: checkoutIn(r, job.scratch),
-    logs: job.scratch + "/objects",
-    config: try settings((try show(r, now.commit, "nen.toml")).text),
-    again: has(job, "--again")
-  );
+  let s = try subjectOf(r, now, commit, has(job, "--again"));
+  const base = s.base;
+  s.folder = checkoutIn(r, job.scratch);
+  s.logs = job.scratch + "/objects";
   let missing = s.again;
   for one in asked {
     missing = missing || !(try standing(s, one, true)).found;
@@ -558,6 +563,6 @@ fn display(it: Review) {
     }
   }
   for old in it.before {
-    io.println("  the same change was " + old.answer + " before, at " + old.at);
+    io.println("  the same change was " + toldOf(old));
   }
 }

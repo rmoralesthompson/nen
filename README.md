@@ -5,7 +5,7 @@ A vow, a check, one draft PR.
 A coding agent says the work is done. Nen asks for more than its word: you approve a finish line made of commands that can
 fail, and Nen runs it in a fresh checkout of the exact commit. In *Hunter × Hunter*, a stricter vow gives more power.
 
-**State:** three of five parts are here: the evidence, specs and handoffs, and review. The draft PR and the Claude Code plugin come next. The design is [latent/0001-nen.md](latent/0001-nen.md).
+**State:** four of five parts are here: the evidence, specs and handoffs, review, and the draft PR. The Claude Code plugin comes next. The design is [latent/0001-nen.md](latent/0001-nen.md).
 
 ## Install
 
@@ -39,10 +39,11 @@ make lint
 Then, on the branch for that slice:
 
 ```sh
-nen begin latent/0001-nen.md --slice S1 --reviewer fable:medium   # approve it: Nen commits the approval
+nen begin latent/0001-nen.md --slice S1 --reviewer fable:medium --draft-pr   # approve it: Nen commits the approval
 nen check                                 # run it on the work in progress
 nen ready                                 # run it in a fresh checkout of the last commit
 nen review                                # have the approved reviewer read the change, once
+nen draft                                 # push, and put the evidence on one draft PR
 ```
 
 | Exit | Answer |
@@ -84,6 +85,23 @@ A reviewer is a model and an effort, such as `fable:medium`, that did not write 
 - **After the last call the answer is 2**, until a new `nen begin` approves more. A call is not counted when the program says that it failed before any model spoke and cost nothing. A stopped one is. The
   count is kept in the clone, so a new clone starts from zero.
 - **Too many tokens** are reported and change no answer. A change of more than 500,000 bytes is not read: split it.
+
+### The draft PR
+
+`nen draft` needs `--draft-pr` in the approval, and [`gh`](https://cli.github.com) signed in. It pushes the last commit to `origin` and keeps one draft PR
+for the branch, into the repository's default branch. It runs nothing: it shows what `ready` and `review` have on record.
+
+- **Good or bad, it is shown.** The evidence is a part of the PR's text, on top. A red answer, a step that nobody ran and a commit without
+  any evidence are all there. Its exit code is the answer it shows: 0 only when `ready` and every approved review are green.
+- **It is about one commit**, which it names, and it says that later ones are not verified. After another commit, run `ready`, `review` and `draft` again.
+- **Your own text stays.** `--title` and `--details FILE` (`-` reads standard input) set the title and the text; without them both stay as they are, also when you edit
+  them on GitHub. An evidence with only one end left is refused, not guessed at.
+- **What a reviewer said is shown as code**, so nothing in it links, mentions anybody or closes an issue. Findings too long for GitHub are counted, and it says so.
+- **Uncommitted files** are named on your terminal, never on the PR.
+- **It never forces a push**, never pushes the default branch, and never turns a PR that a person marked as ready back into a draft.
+- **It also sets a commit status**, `nen`: `success` for green only. A rule on GitHub that requires it would refuse a merge without evidence, since a
+  new commit has no status. Anybody who may write to the repository can set one too. Where GitHub does not take it, Nen says so and the answer stays. Claude Code
+  cloud sessions may not set one, and nobody has tried such a rule yet.
 
 ### Specs
 

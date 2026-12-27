@@ -1,0 +1,373 @@
+// The evidence on the branch's one draft PR. It reads the records, and never runs or repeats anything.
+import bytes;
+import fs;
+import io;
+import json;
+import list;
+import process;
+import strings;
+
+// One step of the slice, and what its own record says about this commit.
+struct Proof {
+  name: string;
+  answer: string;
+  about: string;
+  lines: []string;
+}
+
+// What GitHub sends and gets. A field that is not there reads as "", 0 or false.
+struct Home {
+  full_name: string;
+  default_branch: string;
+}
+
+struct Head {
+  ref: string;
+  sha: string;
+  repo: Home;
+}
+
+struct Pull {
+  number: int;
+  state: string;
+  draft: bool;
+  title: string;
+  body: string;
+  html_url: string;
+  head: Head;
+}
+
+struct Pushed {
+  sha: string;
+}
+
+struct Opens {
+  title: string;
+  head: string;
+  base: string;
+  body: string;
+  draft: bool;
+}
+
+struct Edits {
+  title: string;
+  body: string;
+}
+
+struct Status {
+  state: string;
+  context: string;
+  description: string;
+  target_url: string;
+}
+
+fn short(commit: string) -> string {
+  return strings.substring(commit, 0, 12);
+}
+
+// One line that somebody else wrote, as Markdown shows it and does not obey it: no link, mention, heading or closing word.
+fn code(one: string) -> string {
+  const around = fenceFor(one, "`");
+  const pad = if_(strings.contains(one, "`"), " ", "");
+  return if_(one == "", "nothing", around + pad + one + pad + around);
+}
+
+fn fenceFor(text: string, some: string) -> string {
+  if strings.contains(text, some) {
+    return fenceFor(text, some + "`");
+  }
+  return some;
+}
+
+// Nen's own notes, whose indented lines hold what others wrote.
+fn noted(notes: []string) -> []string {
+  return list.map(notes, (note: string) => if_(strings.hasPrefix(note, "  "), "  - " + code(note), "- " + note));
+}
+
+fn symbol(answer: string) -> string {
+  return if_(answer == "green", "✅", if_(answer == "red", "❌", "❔"));
+}
+
+fn earlierOf(before: []Earlier, what: string) -> []string {
+  return list.map(before, (old: Earlier) => "- " + what + " was **" + old.answer + "** before, at " + old.at + if_(old.why == "", "", ": " + code(old.why)));
+}
+
+// A step without a record for this commit. The newest one for a commit that the branch holds is named beside it.
+fn lacking(r: Repo, name: string, commit: string, last_: Earlier, at: string) -> Result<Proof> @effects(env, exec) {
+  let lines = ["- there is no record of it for this commit"];
+  if at != "" {
+    const why = if_(at == commit, "this commit too, but under another approval, base, Nen or kind of machine", "another commit, `" + short(at) + "`");
+    lines = list.concat(
+      lines,
+      ["- the newest one was **" + last_.answer + "** at " + last_.at + ", for " + why]
+    );
+  }
+  return ok(Proof(name: name, answer: "could not verify", about: "not done for this commit", lines: lines));
+}
+
+fn readyProof(job: Job, r: Repo, now: Approval, commit: string) -> Result<Proof> @effects(env, exec, fs) {
+  const tree = try git(r.root, ["rev-parse", commit + "^{tree}"]);
+  const config = settings((try show(r, commit, "nen.toml")).text);
+  const key = keyOf("ready", commit, tree, now.base, now.commands, config.value.prepare, try version(job.home), try machine());
+  const kept = recall(r, key);
+  if config.ok && kept.found {
+    const was = kept.record;
+    const ran = list.map(was.results, (one: Outcome) => "- " + symbol(one.answer) + " " + code(one.command) + ": " + one.why + ", " + str(one.seconds) + " s");
+    const lines = list.flatten([ran, noted(was.notes), earlierOf(was.before, "this commit")]);
+    // The same run may have been approved on another branch, and not on this one.
+    const spec = try show(r, commit, now.spec);
+    const changes = unapproved(
+      now,
+      if_(spec.there, ok(spec.text), err("the spec is gone")),
+      config.value.prepare
+    );
+    if was.answer == "green" && len(changes) > 0 {
+      return ok(Proof(name: "`nen ready`", answer: "could not verify", about: "in a fresh checkout of `" + short(commit) + "`, at " + was.at, lines: list.concat(lines, noted(changes))));
+    }
+    return ok(Proof(name: "`nen ready`", answer: was.answer, about: "in a fresh checkout of `" + short(commit) + "`, at " + was.at, lines: lines));
+  }
+  let newest = Earlier(answer: "", at: "", why: "");
+  let of = "";
+  const folder = r.state + "/evidence";
+  try fs.mkdirAll(folder);
+  for name in try fs.list(folder) {
+    const one = recall(r, strings.trimSuffix(name, ".json"));
+    const was = one.record;
+    if one.found && was.operation == "ready" && was.at > newest.at && isAncestor(r, was.commit, commit).value {
+      newest = Earlier(answer: was.answer, at: was.at, why: "");
+      of = was.commit;
+    }
+  }
+  return lacking(r, "`nen ready`", commit, newest, of);
+}
+
+fn reviewProof(s: Subject, reviewer: string, whole: bool) -> Result<Proof> @effects(env, exec, fs) {
+  const name = "review by " + code(reviewer);
+  const finished = try standing(s, reviewer, true);
+  const kept = if_(finished.found, finished, try standing(s, reviewer, false));
+  const was = kept.review;
+  if kept.found {
+    const used = if_(was.tokens == 0, "tokens not reported", str(was.tokens) + " tokens");
+    const blocking = len(list.filter(was.findings, blocks));
+    let lines = ["- " + code(was.why) + ", " + str(was.seconds) + " s, " + used + if_(len(was.models) == 0, "", ", by " + code(list.join(was.models, ", ")))];
+    if was.base != s.base {
+      lines = list.concat(
+        lines,
+        ["- since then only the base moved, and nobody has read what it brought"]
+      );
+    }
+    if !whole {
+      const left = str(len(was.findings)) + " findings, " + str(blocking) + " of them blocking, are too long to show here: `nen review` prints them where they are kept";
+      return ok(Proof(name: name, answer: was.answer, about: "of `" + short(was.commit) + "`, at " + was.at, lines: list.concat(lines, ["- **" + left + "**"])));
+    }
+    for f in was.findings {
+      lines = list.concat(
+        lines,
+        ["- **" + if_(blocks(f), "blocking", "minor") + "** " + code(f.path + ":" + str(f.line)) + " " + code(f.claim), "  - to see it: " + code(f.reproduction)]
+      );
+    }
+    const said = ["- in short: " + code(was.summary), "- newly accepted: " + code(was.accepts)];
+    lines = list.flatten([lines, said, noted(was.notes), earlierOf(was.before, "the same change")]);
+    return ok(Proof(name: name, answer: was.answer, about: "of `" + short(was.commit) + "`, at " + was.at, lines: lines));
+  }
+  let newest = was;
+  for file_ in try fs.list(reviewsIn(s.repo)) {
+    const one = filed(s.repo, file_);
+    if one.found && one.review.reviewer == reviewer && one.review.at > newest.at && isAncestor(s.repo, one.review.commit, s.commit).value {
+      newest = one.review;
+    }
+  }
+  return lacking(
+    s.repo,
+    name,
+    s.commit,
+    Earlier(answer: newest.answer, at: newest.at, why: ""),
+    newest.commit
+  );
+}
+
+fn opening() -> string {
+  return "### Nen evidence";
+}
+
+fn closing() -> string {
+  return "_End of the Nen evidence. `nen draft` writes this part anew, and leaves the rest as it is._";
+}
+
+fn block(vow: Vow, commit: string, proofs: []Proof) -> string {
+  const answer = worst(list.map(proofs, (p: Proof) => p.answer));
+  const head = symbol(answer) + " **" + answer + "** for commit " + commit + ", which is " + code(nameOf(vow.now.spec, vow.now.slice)) + ".";
+  const only_ = "**This is about that one commit. If it is not the latest one here, the later ones are not verified.**";
+  let lines = [opening(), "", head, "", only_, ""];
+  for p in proofs {
+    lines = list.concat(
+      lines,
+      ["- " + symbol(p.answer) + " **" + p.name + ": " + p.answer + "**, " + p.about]
+    );
+    lines = list.concat(lines, list.map(p.lines, (line: string) => "  " + line));
+  }
+  if len(vow.now.reviewers) == 0 {
+    lines = list.concat(lines, ["- no review was asked for in the approval"]);
+  }
+  lines = list.flatten([lines, noted(othersIn(vow)), ["", closing()]]);
+  return list.join(lines, "\n");
+}
+
+// A pull request's text without the evidence. Half of one is refused: what a person wrote may stand beside it.
+fn without(text: string) -> Result<string> {
+  const lines = strings.split(strings.replace(text, octet(13) + "\n", "\n"), "\n");
+  let from = 0 - 1;
+  let to = 0 - 1;
+  for i in list.seq(len(lines)) {
+    if to < 0 && strings.trim(lines[i]) == opening() {
+      from = i;
+    } else if to < 0 && strings.trim(lines[i]) == closing() {
+      to = i;
+    }
+  }
+  if from < 0 && to < 0 {
+    return ok(strings.trim(list.join(lines, "\n")));
+  }
+  try refuse(from < 0 || to < 0, "the pull request's text holds only one end of the Nen evidence: mend it there, or give the whole text with --details");
+  return without(list.join(list.concat(list.take(lines, from), list.drop(lines, to + 1)), "\n"));
+}
+
+// One request to GitHub, through `gh`, which has the person's sign-in.
+fn hub(r: Repo, args: []string, input: string) -> Result<string> @effects(env, exec) {
+  const c = program(r.root, list.concat(["gh", "api"], args))
+    |> process.withInput(bytes.fromString(input));
+  const said = try callWithin(c, "gh", 60s);
+  const why = if_(said.error == "", said.out, said.error);
+  try refuse(said.code != 0, "GitHub did not take " + list.join(list.take(args, 3), " ") + ": " + strings.substring(plain(why), 0, 300));
+  return ok(said.out);
+}
+
+// OWNER/NAME of the repository that `origin` names, whatever comes before those.
+fn originOf(r: Repo) -> Result<string> @effects(env, exec) {
+  const url = try git(r.root, ["remote", "get-url", "origin"]);
+  const path = strings.trimSuffix(strings.trimSuffix(url, "/"), ".git");
+  const parts = strings.split(strings.replace(path, ":", "/"), "/");
+  const n = len(parts);
+  try refuse(n < 3 || parts[n - 1] == "" || parts[n - 2] == "", "origin does not name a repository on GitHub");
+  return ok(parts[n - 2] + "/" + parts[n - 1]);
+}
+
+// The open pull requests of this very branch. GitHub shows all when it does not understand whose are asked for.
+fn pullsOf(r: Repo, name: string, branch: string) -> Result<[]Pull> @effects(env, exec) {
+  const owner = strings.split(name, "/")[0];
+  const text = try hub(
+    r,
+    ["--method=GET", "repos/" + name + "/pulls", "-f", "state=open", "-f", "head=" + owner + ":" + branch, "-F", "per_page=100"],
+    ""
+  );
+  const all_ = try json.decode<[]Pull>(text);
+  return ok(list.filter(all_, (p: Pull) => p.head.ref == branch && p.head.repo.full_name == name));
+}
+
+// A status on the commit, which a rule of the repository can ask for before a merge. Only green is a success.
+fn mark(r: Repo, name: string, commit: string, answer: string, url: string) -> Result<int> @effects(env, exec) {
+  const state = if_(answer == "green", "success", if_(answer == "red", "failure", "error"));
+  const status = Status(state: state, context: "nen", description: answer + ", as the pull request shows", target_url: url);
+  const made = try json.decode<Status>(try hub(r, ["--method=POST", "repos/" + name + "/statuses/" + commit, "--input=-"], json.encode(status)));
+  return refuse(made.state != state, "GitHub keeps another status than was sent");
+}
+
+fn draft(job: Job) -> Result<int> @effects(env, exec, fs) {
+  const r = try open(job.cwd);
+  const vow = try current(r);
+  const now = vow.now;
+  try refuse(!now.draft, "no draft PR was approved for this slice: `nen begin` takes --draft-pr");
+  try refuse(has(job, "--details") && strings.trim(job.details) == "", "--details holds nothing, which would empty the pull request's text");
+  const commit = try commitOf(r, "HEAD");
+  const s = try subjectOf(r, now, commit, false);
+  const ready = try readyProof(job, r, now, commit);
+  let proofs = [ready];
+  let shorter = [ready];
+  for one in now.reviewers {
+    proofs = list.concat(proofs, [try reviewProof(s, one, true)]);
+    shorter = list.concat(shorter, [try reviewProof(s, one, false)]);
+  }
+  const answer = worst(list.map(proofs, (p: Proof) => p.answer));
+
+  const home = try json.decode<Home>(try hub(r, ["repos/" + try originOf(r)], ""));
+  const name = home.full_name;
+  try refuse(name == "" || home.default_branch == "", "GitHub did not say which repository this is");
+  try refuse(now.branch == home.default_branch, now.branch + " is the main branch, which a person merges into");
+  // Asked of the place that gets the push, which need not be the one that `gh` knows by this name.
+  const target = try git(r.root, ["remote", "get-url", "--push", "origin"]);
+  const main_ = try git(r.root, ["ls-remote", "--symref", target, "HEAD"]);
+  try refuse(
+    strings.hasPrefix(main_, "ref: refs/heads/" + now.branch + "\t"),
+    now.branch + " is the main branch of " + target
+  );
+  const pulls = try pullsOf(r, name, now.branch);
+  try refuse(len(pulls) > 1, "this branch has more than one open pull request: " + list.join(list.map(pulls, (p: Pull) => "#" + str(p.number)), ", "));
+  let title = option_(job, "--title");
+  if title != "" {
+    title = try oneLine(title, "the title");
+  }
+  let rest = "";
+  if len(pulls) == 1 {
+    title = if_(title == "", pulls[0].title, title);
+    rest = pulls[0].body;
+  }
+  if title == "" {
+    const heads = list.filter(
+      strings.lines((try show(r, commit, now.spec)).text),
+      (line: string) => strings.hasPrefix(line, "# ")
+    );
+    title = plain(list.join(list.concat(if_(now.slice == "", [], [now.slice]), list.map(list.take(heads, 1), (line: string) => strings.substring(line, 2, len(line)))), ": "));
+    title = if_(title == "", now.branch, title);
+  }
+  rest = try without(if_(has(job, "--details"), job.details, rest));
+  const below = if_(rest == "", "", "\n\n" + rest);
+  // GitHub holds 65,536 characters. The room left is for what a proxy on the way may add.
+  let body = block(vow, commit, proofs) + below;
+  if len(body) > 65000 {
+    body = block(vow, commit, shorter) + below;
+  }
+  try refuse(len(body) > 65000, "the pull request's text and the evidence are longer than GitHub takes");
+
+  const push = program(
+    r.root,
+    ["git", "push", "--quiet", "origin", commit + ":refs/heads/" + now.branch]
+  )
+    |> process.withEnv("GIT_TERMINAL_PROMPT", "0")
+    |> process.withLiveOutput();
+  try refuse((try call(push, "git")).code != 0, "git did not push " + now.branch + ", and nen never forces it");
+  const there = try json.decode<[]Pushed>(try hub(r, ["--method=GET", "repos/" + name + "/commits", "-f", "sha=" + now.branch, "-F", "per_page=1"], ""));
+  try refuse(len(there) != 1 || there[0].sha != commit, "what was pushed is not what GitHub shows on " + now.branch + " in " + name);
+
+  let sent = "";
+  if len(pulls) == 1 {
+    sent = try hub(
+      r,
+      ["--method=PATCH", "repos/" + name + "/pulls/" + str(pulls[0].number), "--input=-"],
+      json.encode(Edits(title: title, body: body))
+    );
+  } else {
+    sent = try hub(
+      r,
+      ["--method=POST", "repos/" + name + "/pulls", "--input=-"],
+      json.encode(Opens(title: title, head: now.branch, base: home.default_branch, body: body, draft: true))
+    );
+  }
+  const number = (try json.decode<Pull>(sent)).number;
+  const kept = try json.decode<Pull>(try hub(r, ["repos/" + name + "/pulls/" + str(number)], ""));
+  const whole = strings.hasPrefix(strings.replace(kept.body, octet(13) + "\n", "\n"), body);
+  try refuse(!whole || kept.state != "open", "GitHub does not keep what was sent for pull request #" + str(number) + ", so do not go by its text");
+  const marked_ = mark(r, name, commit, answer, kept.html_url);
+
+  for p in proofs {
+    io.println(symbol(p.answer) + " " + p.name + ": " + p.answer + ", " + p.about);
+  }
+  for line in told("not on the pull request, because it is not committed:", try dirty(r, "")) {
+    io.println(line);
+  }
+  if !marked_.ok {
+    io.println("no commit status was set, so no rule on GitHub can ask for one: " + str(marked_.error));
+  }
+  io.println(if_(kept.draft, "draft ", "") + "pull request #" + str(number) + if_(kept.draft, "", ", which is no draft any more") + ": " + kept.html_url);
+  io.println(answer + ": draft of " + nameOf(now.spec, now.slice) + ", commit " + short(commit));
+  return ok(codeOf(answer));
+}

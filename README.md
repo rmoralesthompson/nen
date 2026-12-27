@@ -5,7 +5,7 @@ A vow, a check, one draft PR.
 A coding agent says the work is done. Nen asks for more than its word: you approve a finish line made of commands that can
 fail, and Nen runs it in a fresh checkout of the exact commit. In *Hunter × Hunter*, a stricter vow gives more power.
 
-**State:** four of five parts are here: the evidence, specs and handoffs, review, and the draft PR. The Claude Code plugin comes next. The design is [latent/0001-nen.md](latent/0001-nen.md).
+**State:** all five parts are here: the evidence, specs and handoffs, review, the draft PR, and the Claude Code plugin. No other repository uses it yet. The design is [latent/0001-nen.md](latent/0001-nen.md).
 
 ## Install
 
@@ -19,6 +19,13 @@ ln -s "$PWD/bin/nen" ~/.local/bin/nen && nen doctor
 
 `bin/nen` builds Nen into `.build/` the first time, and again when its source or the compiler is newer than that build. `NEN_AGS` names
 another compiler.
+
+In Claude Code, install it as a plugin instead. `ags` still has to be on your `PATH`:
+
+```
+/plugin marketplace add rmoralesthompson/nen
+/plugin install nen@nen
+```
 
 ## Use
 
@@ -65,10 +72,25 @@ Any other status is no answer: 141, for example, when the program reading Nen's 
   environment: a variable that skips slow tests skips them here too. Git's own, such as `GIT_DIR`, and those that make AgentScript record or
   replay a run are left out.
 - **A stopped run cleans up after itself**, and a second Ctrl-C does not interrupt that. A stopped command has 5 seconds to end. After
-  `kill -9` the command is ended too, and the next `nen ready` clears the checkout.
+  `kill -9` the command is ended too, the record says that it did not finish, and the next `nen ready` clears the checkout.
 - **What a command leaves in the background ends with it.** A server that one line starts is gone in the next. The same
   goes for what a git hook starts when `begin` commits.
 - **Submodules** are not in a fresh checkout. Fetch them in `prepare`.
+
+### In Claude Code
+
+The plugin brings three skills and puts `nen` on the path of Claude's commands.
+
+- **`/chart`** turns an ask into a spec with a finish line, and asks for your approval once.
+- **`/ship`** builds the approved slice, runs the commands above, and stops at the finished draft PR.
+- **`/handoff`** writes a handoff, or goes on from one.
+
+It also has hooks, which run `nen hook`:
+
+- **A handoff comes with its kickoff.** When Claude wrote one and its reply does not show what to paste into a fresh session, Claude is asked for it once. After that you are told.
+- **A long conversation is told so**, you and Claude, once at 250,000 tokens and once at 325,000. At the first, work goes on. At the second, Claude brings it to a safe point and
+  writes a handoff. The number is that of the last answer, so it can lag a little.
+- **When a hook cannot tell, it says so** and stops nothing. It keeps a small file for each session in `~/.local/state/nen`.
 
 ### Review
 
@@ -98,9 +120,9 @@ for the branch, into the repository's default branch. It runs nothing: it shows 
   them on GitHub. An evidence with only one end left is refused, not guessed at.
 - **What a reviewer said is shown as code**, so nothing in it links, mentions anybody or closes an issue. Findings too long for GitHub are counted, and it says so.
 - **Uncommitted files** are named on your terminal, never on the PR.
-- **It never forces a push**, never pushes the default branch, and never turns a PR that a person marked as ready back into a draft.
+- **It never forces a push**, never pushes the default branch, or to a place whose main branch is missing or not the one GitHub shows, and never turns a PR that a person marked as ready back into a draft.
 - **It also sets a commit status**, `nen`: `success` for green only. A rule on GitHub that requires it would refuse a merge without evidence, since a
-  new commit has no status. Anybody who may write to the repository can set one too. Where GitHub does not take it, Nen says so and the answer stays. Claude Code
+  new commit has no status. Anybody who may write to the repository can set one too. Where GitHub does not take it, Nen says so, also when an earlier `success` still stands there, and the answer stays. Claude Code
   cloud sessions may not set one, and nobody has tried such a rule yet.
 
 ### Specs
@@ -136,6 +158,8 @@ reviewers = "fable:medium"   # for `begin` when it names none, with spaces betwe
 review_limit = "20m"         # for each review, as it was when you approved
 review_tokens = "200000"     # more than this is reported; also as you approved it
 specs = "latent"             # folders with numbered specs, with spaces between; new ones go to the first
+context_soft = "250000"      # tokens in a Claude Code conversation before the first notice
+context_hard = "325000"      # and before the second
 ```
 
 Nen reads only this much TOML: one `name = "text"` or `name = 'text'` to a line, and comments. It refuses the rest instead of guessing.
@@ -148,4 +172,4 @@ What Nen cannot tell you is whether the finish line was worth approving, or whet
 bash test/run.sh
 ```
 
-Runs every test script, in about a minute. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.
+Runs every test script, in about two minutes. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.

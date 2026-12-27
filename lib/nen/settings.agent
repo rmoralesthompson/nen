@@ -13,6 +13,8 @@ struct Settings {
   reviewers: []string;
   reviewLimit: int;
   reviewTokens: int;
+  soft: int;
+  hard: int;
 }
 
 fn load(folder: string) -> Result<Settings> @effects(fs) {
@@ -31,6 +33,8 @@ fn settings(text: string) -> Result<Settings> {
   let readers = "";
   let reviewLimit = "20m";
   let reviewTokens = "200000";
+  let soft = "250000";
+  let hard = "325000";
   let seen = list.new<string>();
   for line in strings.lines(text) {
     const row = strings.trim(line);
@@ -38,7 +42,7 @@ fn settings(text: string) -> Result<Settings> {
       const at = strings.indexOf(row, "=");
       const name = strings.trim(strings.substring(row, 0, at));
       try refuse(at < 1, "nen.toml cannot be read: " + row);
-      try refuse(!list.contains(["prepare", "limit", "specs", "reviewers", "review_limit", "review_tokens"], name), "nen.toml has a setting nen does not know: " + name);
+      try refuse(!list.contains(["prepare", "limit", "specs", "reviewers", "review_limit", "review_tokens", "context_soft", "context_hard"], name), "nen.toml has a setting nen does not know: " + name);
       const twice = list.contains(list.items(seen), name);
       try refuse(twice, "nen.toml sets " + name + " twice");
       list.push(seen, name);
@@ -50,15 +54,23 @@ fn settings(text: string) -> Result<Settings> {
       readers = if_(name == "reviewers", value.value, readers);
       reviewLimit = if_(name == "review_limit", value.value, reviewLimit);
       reviewTokens = if_(name == "review_tokens", value.value, reviewTokens);
+      soft = if_(name == "context_soft", value.value, soft);
+      hard = if_(name == "context_hard", value.value, hard);
     }
   }
   const folders = strings.fields(specs);
   const parts = strings.split(list.join(folders, "/"), "/");
   const odd = list.filter(parts, (p: string) => p == "" || p == "." || p == ".." || strings.hasPrefix(p, "-"));
   try refuse(len(odd) > 0, "nen.toml: specs is one or more folders of this repository, with spaces between them");
-  const most = strings.parseInt(reviewTokens);
-  try refuse(!only(reviewTokens, "0123456789") || !most.ok, "nen.toml: review_tokens is a whole number");
-  return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, reviewers: strings.fields(readers), reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: most.value));
+  const caps_ = [try whole("context_soft", soft), try whole("context_hard", hard)];
+  try refuse(caps_[0] < 1 || caps_[0] > caps_[1], "nen.toml: context_soft is more than nothing, and at most context_hard");
+  return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, reviewers: strings.fields(readers), reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: try whole("review_tokens", reviewTokens), soft: caps_[0], hard: caps_[1]));
+}
+
+fn whole(name: string, text: string) -> Result<int> {
+  const n = strings.parseInt(text);
+  try refuse(!only(text, "0123456789") || !n.ok, "nen.toml: " + name + " is a whole number");
+  return n;
 }
 
 // One TOML string on one line, "basic" or 'literal', and nothing after it but a comment.

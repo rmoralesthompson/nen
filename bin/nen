@@ -27,6 +27,8 @@ if [ "$now" != "$was" ] || [ "$ags" -nt "$built" ]; then
 fi
 # These would make the runtime record or replay this run, and it answers 0 or 1 of its own then.
 unset AGS_RECORD AGS_REPLAY AGS_FORK AGS_WITH AGS_RESUME AGS_ALLOW_LIVE AGS_DRYRUN "${!AGS_PROCESS_@}"
+# Claude Code gives a hook a socket, which nen cannot open by name as it opens a pipe or a file.
+case " $* " in " hook "* | *" - "* | *"=- "*) [ ! -S /dev/stdin ] || exec < <(exec cat) ;; esac
 shopt -s execfail
 exec "$built" "$home" "$@"
 fail "$built does not run"

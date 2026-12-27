@@ -1,0 +1,7 @@
+{
+  "name": "nen",
+  "description": "A vow, a check, one draft PR: approve a finish line that can fail, and get the evidence for it on one draft pull request.",
+  "homepage": "https://github.com/rmoralesthompson/nen",
+  "license": "Apache-2.0",
+  "author": { "name": "nen" }
+}

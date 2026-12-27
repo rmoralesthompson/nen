@@ -1,0 +1,6 @@
+{
+  "name": "nen",
+  "description": "Nen, from its own repository",
+  "owner": { "name": "nen" },
+  "plugins": [{ "name": "nen", "source": "./", "description": "Skills and hooks for nen" }]
+}

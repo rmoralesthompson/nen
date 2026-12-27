@@ -1,0 +1,8 @@
+{
+  "description": "Nen's kickoff check and context caps. Claude Code takes a 2 from a hook as a refusal of the prompt or the end of a turn, so nen's 2 becomes a 1, which it shows and goes on from. After a tool nothing is shown: the next prompt says the same.",
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/nen\" hook || exit 1" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/nen\" hook 2>/dev/null || exit 0" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/nen\" hook || exit 1" }] }]
+  }
+}

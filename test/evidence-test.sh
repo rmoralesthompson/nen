@@ -251,6 +251,7 @@ stopping() {
   holds "two runs do not clear each other's checkout" test "$(checkouts)" -eq 3
   kill -TERM $first $pid; wait $first $pid
   start; kill -KILL $pid; wait $pid 2>/dev/null; sleep 1
+  holds "a killed ready is on record as one that did not finish" python3 -c 'import glob,json; d=[json.load(open(f)) for f in glob.glob(".git/nen/evidence/*.json")]; assert [(r["answer"], r["results"]) for r in d] == [("could not verify", [])]'
   if pgrep -f "^sleep 32.$$\$" >/dev/null; then fail "a killed ready left its command running"; pkill -f "^sleep 32.$$\$"; else pass; fi
   local both; both=$PWD; repo vanished 'rm -rf "$(dirname "$PWD")"; touch "$SCRATCH_LOG.started"; sleep '"32.$$"; start; kill -TERM $pid; wait $pid
   holds "a stopped run whose folder is gone leaves git nothing either" test "$(checkouts)" -eq 1; cd "$both"

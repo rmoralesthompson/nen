@@ -5,8 +5,7 @@ A vow, a check, one draft PR.
 A coding agent says the work is done. Nen asks for more than its word: you approve a finish line made of commands that can
 fail, and Nen runs it in a fresh checkout of the exact commit. In *Hunter × Hunter*, a stricter vow gives more power.
 
-**State:** two of five parts are here: the evidence, and specs and handoffs. Review, the draft PR and the Claude Code plugin come
-next. The design is [latent/0001-nen.md](latent/0001-nen.md).
+**State:** three of five parts are here: the evidence, specs and handoffs, and review. The draft PR and the Claude Code plugin come next. The design is [latent/0001-nen.md](latent/0001-nen.md).
 
 ## Install
 
@@ -40,16 +39,17 @@ make lint
 Then, on the branch for that slice:
 
 ```sh
-nen begin latent/0001-nen.md --slice S1   # approve it: Nen commits the approval
+nen begin latent/0001-nen.md --slice S1 --reviewer fable:medium   # approve it: Nen commits the approval
 nen check                                 # run it on the work in progress
 nen ready                                 # run it in a fresh checkout of the last commit
+nen review                                # have the approved reviewer read the change, once
 ```
 
 | Exit | Answer |
 | --- | --- |
-| 0 | green: every command passed |
-| 1 | red: a command failed |
-| 2 | could not verify: a time limit, a missing program, a failed `prepare`, an unknown base, a changed finish line |
+| 0 | green: every command passed, or no reviewer found anything blocking |
+| 1 | red: a command failed, or a reviewer found something blocking |
+| 2 | could not verify: a time limit, a missing program, a failed `prepare`, an unknown base, a changed finish line, a review without a whole answer |
 | 64 | wrong usage |
 
 Any other status is no answer: 141, for example, when the program reading Nen's output has gone.
@@ -68,6 +68,22 @@ Any other status is no answer: 141, for example, when the program reading Nen's 
 - **What a command leaves in the background ends with it.** A server that one line starts is gone in the next. The same
   goes for what a git hook starts when `begin` commits.
 - **Submodules** are not in a fresh checkout. Fetch them in `prepare`.
+
+### Review
+
+A reviewer is a model and an effort, such as `fable:medium`, that did not write the change. `nen review` needs the
+[Claude Code](https://code.claude.com/docs) program, `claude`, signed in. It uses your account, so what it may spend is part of what you approve:
+`nen begin` takes `--reviewer` once for each, and `--review-calls` for all of them together. Without that number each gets one call.
+
+- **Several read at once**, and each has its own record. `--reviewer` picks one of those that are approved.
+- **It can only read**, in a fresh checkout, and it loads none of the hooks, settings or `CLAUDE.md` that the change may have written. Uncommitted work is not read, and is named.
+- **It always says what the change newly accepts**, beside what it found. A blocking finding is red, a minor one is only shown.
+- **No whole answer is no verdict:** a time limit, an error, a file it changed, or another model than the one asked for is 2.
+- **A finished review is kept** for that change, also when your branch takes in newer commits of the main branch and git puts the same change on them without a conflict.
+  Nen says so, because nobody has read what came in. What the main branch holds is never part of a review. `--again` spends another call, and what earlier reviews said stays in view.
+- **After the last call the answer is 2**, until a new `nen begin` approves more. A call that ended in an error and cost nothing is not counted. The
+  count is kept in the clone, so a new clone starts from zero.
+- **Too many tokens** are reported and change no answer. A change of more than 500,000 bytes is not read: split it.
 
 ### Specs
 
@@ -98,6 +114,9 @@ An optional `nen.toml` at the root:
 ```toml
 prepare = "make bootstrap"   # run first in the fresh checkout; part of what you approve
 limit = "10m"                # for each command: s, m or h, up to 1h
+reviewers = "fable:medium"   # for `begin` when it names none, with spaces between
+review_limit = "20m"         # for each review, as it was when you approved
+review_tokens = "200000"     # more than this is reported; also as you approved it
 specs = "latent"             # folders with numbered specs, with spaces between; new ones go to the first
 ```
 
@@ -111,4 +130,4 @@ What Nen cannot tell you is whether the finish line was worth approving, or whet
 bash test/run.sh
 ```
 
-Runs every test script, in under a minute. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.
+Runs every test script, in about a minute. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.

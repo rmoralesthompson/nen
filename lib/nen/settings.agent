@@ -10,6 +10,9 @@ struct Settings {
   prepare: string;
   limit: int;
   specs: []string;
+  reviewers: []string;
+  reviewLimit: int;
+  reviewTokens: int;
 }
 
 fn load(folder: string) -> Result<Settings> @effects(fs) {
@@ -25,6 +28,9 @@ fn settings(text: string) -> Result<Settings> {
   let prepare = "";
   let limit = "10m";
   let specs = "latent";
+  let readers = "";
+  let reviewLimit = "20m";
+  let reviewTokens = "200000";
   let seen = list.new<string>();
   for line in strings.lines(text) {
     const row = strings.trim(line);
@@ -32,7 +38,7 @@ fn settings(text: string) -> Result<Settings> {
       const at = strings.indexOf(row, "=");
       const name = strings.trim(strings.substring(row, 0, at));
       try refuse(at < 1, "nen.toml cannot be read: " + row);
-      try refuse(!list.contains(["prepare", "limit", "specs"], name), "nen.toml has a setting nen does not know: " + name);
+      try refuse(!list.contains(["prepare", "limit", "specs", "reviewers", "review_limit", "review_tokens"], name), "nen.toml has a setting nen does not know: " + name);
       const twice = list.contains(list.items(seen), name);
       try refuse(twice, "nen.toml sets " + name + " twice");
       list.push(seen, name);
@@ -41,13 +47,19 @@ fn settings(text: string) -> Result<Settings> {
       prepare = if_(name == "prepare", value.value, prepare);
       limit = if_(name == "limit", value.value, limit);
       specs = if_(name == "specs", value.value, specs);
+      readers = if_(name == "reviewers", value.value, readers);
+      reviewLimit = if_(name == "review_limit", value.value, reviewLimit);
+      reviewTokens = if_(name == "review_tokens", value.value, reviewTokens);
     }
   }
   const folders = strings.fields(specs);
   const parts = strings.split(list.join(folders, "/"), "/");
   const odd = list.filter(parts, (p: string) => p == "" || p == "." || p == ".." || strings.hasPrefix(p, "-"));
   try refuse(len(odd) > 0, "nen.toml: specs is one or more folders of this repository, with spaces between them");
-  return ok(Settings(prepare: prepare, limit: try seconds(limit), specs: folders));
+  try reviewers(strings.fields(readers));
+  const most = strings.parseInt(reviewTokens);
+  try refuse(!only(reviewTokens, "0123456789") || !most.ok, "nen.toml: review_tokens is a whole number");
+  return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, reviewers: strings.fields(readers), reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: most.value));
 }
 
 // One TOML string on one line, "basic" or 'literal', and nothing after it but a comment.
@@ -79,8 +91,8 @@ fn quoted(s: string) -> Result<string> {
   return ok(out);
 }
 
-fn seconds(limit: string) -> Result<int> {
-  const wrong = "nen.toml: limit is a duration such as \"90s\", \"10m\" or \"1h\"";
+fn seconds(name: string, limit: string) -> Result<int> {
+  const wrong = "nen.toml: " + name + " is a duration such as \"90s\", \"10m\" or \"1h\"";
   const digits = strings.substring(limit, 0, len(limit) - 1);
   const odd = strings.split(digits, "")
     |> list.filter((c: string) => !strings.contains("0123456789", c));
@@ -89,7 +101,7 @@ fn seconds(limit: string) -> Result<int> {
   const unit = strings.substring(limit, len(limit) - 1, len(limit));
   const each = if_(unit == "s", 1, if_(unit == "m", 60, if_(unit == "h", 3600, 0)));
   try refuse(n * each == 0, wrong);
-  try refuse(n * each > 3600, "nen.toml: limit is at most 1h, the longest the runtime waits for a command");
+  try refuse(n * each > 3600, "nen.toml: " + name + " is at most 1h, the longest the runtime waits for a command");
   return ok(n * each);
 }
 

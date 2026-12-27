@@ -24,6 +24,9 @@ struct Approval {
   commit: string;
   prepare: string;
   branch: string;
+  reviewers: []string;
+  calls: int;
+  grant: string;
 }
 
 // The approval that counts, and every other one the branch holds.
@@ -131,12 +134,14 @@ fn approve(r: Repo, cwd: string, wish: Wish) -> Result<Approval> @effects(env, e
   const committed = try show(r, "HEAD", name);
   try refuse(!committed.there || len(try dirty(r, name)) > 0, "commit " + name + " first: what is approved has to be in git");
   const commands = try finishLine(committed.text, wish.slice);
-  try settings((try show(r, "HEAD", "nen.toml")).text);
+  const config = try settings((try show(r, "HEAD", "nen.toml")).text);
+  const readers = if_(len(wish.reviewers) == 0, config.reviewers, wish.reviewers);
+  const calls = if_(wish.calls < 0, len(readers), wish.calls);
   const start = try startOf(r, wish.base);
   const full = nameOf(name, wish.slice);
   const said = ["nen: approve " + full, "", "Nen-Slice: " + full, "Nen-Branch: " + branch, "Nen-Base: " + start, "Nen-Finish: " + packed(commands)];
-  const review = list.map(wish.reviewers, (one: string) => "Nen-Reviewer: " + one);
-  const allowed = ["Nen-Review-Calls: " + str(wish.calls), "Nen-Draft-PR: " + if_(wish.draft, "yes", "no")];
+  const review = list.map(readers, (one: string) => "Nen-Reviewer: " + one);
+  const allowed = ["Nen-Review-Calls: " + str(calls), "Nen-Draft-PR: " + if_(wish.draft, "yes", "no")];
   const message = list.join(list.flatten([said, review, allowed]), "\n");
   const now = time.iso(try time.now());
   try fs.write(path.value, marked(committed.text, wish.slice, now));
@@ -164,12 +169,21 @@ fn startOf(r: Repo, base: string) -> Result<string> @effects(env, exec) {
   return ok(start);
 }
 
-fn trailer(message: string, name: string) -> string {
+fn trailers(message: string, name: string) -> []string {
   const key = name + ": ";
-  return list.reduce(
+  return list.filter(
     strings.lines(message),
+    (line: string) => strings.hasPrefix(line, key)
+  )
+    |> list.map((line: string) => strings.trimPrefix(line, key));
+}
+
+// The last one counts.
+fn trailer(message: string, name: string) -> string {
+  return list.reduce(
+    trailers(message, name),
     "",
-    (value: string, line: string) => if_(strings.hasPrefix(line, key), strings.trimPrefix(line, key), value)
+    (before: string, value: string) => value
   );
 }
 
@@ -208,8 +222,17 @@ fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @eff
   const cut = if_(strings.contains(about, "#"), strings.indexOf(about, "#"), len(about));
   const spec = strings.substring(about, 0, cut);
   const slice = strings.substring(about, cut + 1, len(about));
-  const commands = try finishLine((try show(r, commit, spec)).text, slice);
+  const text = (try show(r, commit, spec)).text;
+  const commands = try finishLine(text, slice);
   try refuse(packed(commands) != trailer(message, "Nen-Finish"), "the approval " + strings.substring(commit, 0, 12) + " does not match the finish line in its own commit");
   const config = try settings((try show(r, commit, "nen.toml")).text);
-  return ok(Approval(spec: spec, slice: slice, base: trailer(message, "Nen-Base"), commands: commands, commit: commit, prepare: config.prepare, branch: trailer(message, "Nen-Branch")));
+  const calls = strings.parseInt(trailer(message, "Nen-Review-Calls"));
+  // The approval by what it says and the time that `begin` wrote in the spec, neither of which a rebase changes: it
+  // brings no new calls.
+  const mark = list.filter(
+    strings.lines(text),
+    (line: string) => strings.hasPrefix(line, "**Approved** ")
+  );
+  const grant = packed(list.concat(list.take(mark, 1), list.drop(strings.lines(message), 1)));
+  return ok(Approval(reviewers: trailers(message, "Nen-Reviewer"), calls: if_(calls.ok, calls.value, 0), grant: grant, spec: spec, slice: slice, base: trailer(message, "Nen-Base"), commands: commands, commit: commit, prepare: config.prepare, branch: trailer(message, "Nen-Branch")));
 }

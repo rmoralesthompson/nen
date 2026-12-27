@@ -47,6 +47,14 @@ fn verbs() -> []Verb {
       needs: []
     ),
     Verb(
+      name: "review",
+      about: "have the approved reviewers read the change since its base, once each",
+      usage: " [--reviewer MODEL:EFFORT]... [--json] [--again]",
+      takes: ["--reviewer"],
+      flags: ["--json", "--again"],
+      needs: []
+    ),
+    Verb(
       name: "spec new",
       about: "start a spec under the next free number, and print its path",
       usage: " <title>",
@@ -170,6 +178,7 @@ fn parsed(args: []string, home: string) -> Result<Job> {
   }
   const calls = strings.parseInt(option_(job, "--review-calls"));
   try refuse(has(job, "--review-calls") && (!calls.ok || calls.value < 0), "--review-calls takes a number");
+  try reviewers(all(job, "--reviewer"));
   return ok(job);
 }
 

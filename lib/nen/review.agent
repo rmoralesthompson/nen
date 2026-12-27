@@ -333,7 +333,10 @@ fn keepReview(s: Subject, old: Filed, it: Review) -> Result<int> @effects(fs) {
   let keeps = it;
   if it.answer == "could not verify" && old.found {
     keeps = old.review;
-    keeps.before = list.concat(keeps.before, [Earlier(answer: it.answer, at: it.at, why: it.why)]);
+    keeps.before = list.concat(
+      keeps.before,
+      [Earlier(answer: it.answer, at: it.at, why: it.why)]
+    );
   }
   return file(s, keeps);
 }
@@ -475,6 +478,12 @@ fn readings(s: Subject, asked: []string) -> []Review @effects(env, exec, fs, tim
   return all_;
 }
 
+// What a review of this commit is about, before anything is made for it.
+fn subjectOf(r: Repo, now: Approval, commit: string, again: bool) -> Result<Subject> @effects(env, exec, fs) {
+  try fs.mkdirAll(reviewsIn(r));
+  return ok(Subject(repo: r, now: now, commit: commit, tree: try git(r.root, ["rev-parse", commit + "^{tree}"]), base: try movedBase(r, now), diff: "", folder: "", logs: "", config: try settings((try show(r, now.commit, "nen.toml")).text), again: again));
+}
+
 fn review(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   const r = try open(job.cwd);
   const vow = try current(r);
@@ -486,20 +495,10 @@ fn review(job: Job) -> Result<int> @effects(env, exec, fs, time) {
     try refuse(!list.contains(now.reviewers, one), one + " is not approved for this slice, which names " + list.join(now.reviewers, ", "));
   }
   const commit = try commitOf(r, "HEAD");
-  const base = try movedBase(r, now);
-  try fs.mkdirAll(reviewsIn(r));
-  let s = Subject(
-    repo: r,
-    now: now,
-    commit: commit,
-    tree: try git(r.root, ["rev-parse", commit + "^{tree}"]),
-    base: base,
-    diff: "",
-    folder: checkoutIn(r, job.scratch),
-    logs: job.scratch + "/objects",
-    config: try settings((try show(r, now.commit, "nen.toml")).text),
-    again: has(job, "--again")
-  );
+  let s = try subjectOf(r, now, commit, has(job, "--again"));
+  const base = s.base;
+  s.folder = checkoutIn(r, job.scratch);
+  s.logs = job.scratch + "/objects";
   let missing = s.again;
   for one in asked {
     missing = missing || !(try standing(s, one, true)).found;

@@ -26,6 +26,7 @@ struct Approval {
   branch: string;
   reviewers: []string;
   calls: int;
+  draft: bool;
   grant: string;
 }
 
@@ -235,5 +236,5 @@ fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @eff
     (line: string) => strings.hasPrefix(line, "**Approved** ")
   );
   const grant = packed(list.concat(list.filter(mark, (line: string) => line == mark[0]), [about, trailer(message, "Nen-Branch")]));
-  return ok(Approval(reviewers: trailers(message, "Nen-Reviewer"), calls: if_(calls.ok, calls.value, 0), grant: grant, spec: spec, slice: slice, base: trailer(message, "Nen-Base"), commands: commands, commit: commit, prepare: config.prepare, branch: trailer(message, "Nen-Branch")));
+  return ok(Approval(reviewers: trailers(message, "Nen-Reviewer"), calls: if_(calls.ok, calls.value, 0), draft: trailer(message, "Nen-Draft-PR") == "yes", grant: grant, spec: spec, slice: slice, base: trailer(message, "Nen-Base"), commands: commands, commit: commit, prepare: config.prepare, branch: trailer(message, "Nen-Branch")));
 }

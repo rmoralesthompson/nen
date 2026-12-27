@@ -55,6 +55,14 @@ fn verbs() -> []Verb {
       needs: []
     ),
     Verb(
+      name: "draft",
+      about: "push, and put the evidence for the last commit on this branch's one draft PR, good or bad",
+      usage: " [--title TEXT] [--details FILE|-]",
+      takes: ["--title", "--details"],
+      flags: [],
+      needs: []
+    ),
+    Verb(
       name: "spec new",
       about: "start a spec under the next free number, and print its path",
       usage: " <title>",

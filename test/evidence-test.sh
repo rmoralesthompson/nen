@@ -271,7 +271,7 @@ the_environment() {
   mkdir "$SCRATCH/bare" && ln -s "$(type -P bash)" "$SCRATCH/bare/bash"
   want 2 "doctor without git" env PATH="$SCRATCH/bare" "$NEN" doctor; says "doctor names what is missing" "git is missing"
   want 0 "commands" "$NEN" commands
-  for verb in begin check ready review doctor commands; do says "commands lists $verb" "$verb"; done
+  for verb in begin check ready review draft doctor commands; do says "commands lists $verb" "$verb"; done
   ln -s "$NEN" "$SCRATCH/linked"; want 0 "it runs through a link" "$SCRATCH/linked" --help
   local broken=$SCRATCH/broken; mkdir "$broken"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$broken/"
   sed -i.bak 's/const code = answer();/const code = answer(); const crash = sys.args()[len(sys.args())];/' "$broken/lib/main.agent"

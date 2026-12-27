@@ -81,7 +81,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
   }
   const config = try load(folder);
   let changes = differences(now, fs.read(folder + "/" + now.spec));
-  let notes = othersIn(vow);
+  let asides = othersIn(vow);
   if fresh {
     if config.prepare != now.prepare {
       const title = "prepare changed since it was approved, so this cannot be green";
@@ -91,7 +91,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     const missing = if_(config.prepare == "", try submodules(r, commit), []);
     try refuse(len(missing) > 0, "a fresh checkout has no submodules (" + list.join(missing, ", ") + "): approve a prepare in nen.toml, such as \"git submodule update --init\"");
     const untested = told("not tested, because it is not committed:", try dirty(r, ""));
-    notes = list.concat(notes, untested);
+    asides = list.concat(asides, untested);
   }
   const nen = try version(job.home);
   const key = keyOf(job.action, commit, tree, now.base, now.commands, config.prepare, nen, try machine());
@@ -99,7 +99,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
   if old.found && old.record.answer == "green" && len(changes) == 0 && !has(job, "--again") {
     let same = old.record;
     const again = "already green for this tree since " + same.at + "; --again runs it again";
-    same.notes = list.concat(notes, [again]);
+    same.asides = list.concat(asides, [again]);
     return ok(same);
   }
   let results: []Outcome = [];
@@ -124,7 +124,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     }
   }
   const title = "files changed while it ran, so the result belongs to no one state of them:";
-  notes = list.flatten([changes, notes, told(title, moved)]);
+  const notes = list.concat(changes, told(title, moved));
   const doubt = if_(len(changes) + len(moved) > 0, ["could not verify"], []);
   const answer = worst(list.concat(list.map(results, (one: Outcome) => one.answer), doubt));
   const was = [Earlier(answer: old.record.answer, at: old.record.at, why: "")];
@@ -144,6 +144,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     nen: nen,
     results: results,
     notes: notes,
+    asides: asides,
     before: before
   );
   try keep(r, record);
@@ -158,7 +159,7 @@ fn finish(job: Job, record: Record) -> Result<int> {
   for one in record.results {
     io.println(if_(one.answer == "green", "✓ ", "✗ ") + one.command + "  (" + one.why + ", " + str(one.seconds) + " s)");
   }
-  for note in record.notes {
+  for note in list.concat(record.notes, record.asides) {
     io.println(note);
   }
   for old in record.before {
@@ -192,10 +193,11 @@ fn begin(job: Job) -> Result<int> @effects(env, exec, fs, time) {
 // What this machine has and lacks. Git and bash are looked for as every command finds them.
 fn doctor(job: Job) -> Result<int> @effects(env, exec, fs) {
   let answer = 0;
-  for name in ["git", "bash", "claude"] {
+  const use = (name: string) => if_(name == "claude", "review", if_(name == "gh", "draft", ""));
+  for name in ["git", "bash", "claude", "gh"] {
     const found = call(program("/", [name, "--version"]), name);
-    answer = if_(found.ok || name == "claude", answer, 2);
-    io.println(name + if_(found.ok, " ok: " + strings.lines(found.value.out + "\n")[0], " is missing" + if_(name == "claude", ", which only review needs", "")));
+    answer = if_(found.ok || use(name) != "", answer, 2);
+    io.println(name + if_(found.ok, " ok: " + strings.lines(found.value.out + "\n")[0], " is missing" + if_(use(name) == "", "", ", which only " + use(name) + " needs")));
   }
   const here = open(job.cwd);
   const config = if_(here.ok, load(here.value.root), err(str(here.error)));
@@ -216,6 +218,9 @@ fn work(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   }
   if job.action == "review" {
     return review(job);
+  }
+  if job.action == "draft" {
+    return draft(job);
   }
   if strings.hasPrefix(job.action, "handoff ") {
     return handOff(job, try open(job.cwd));

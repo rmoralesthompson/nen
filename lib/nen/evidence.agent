@@ -40,6 +40,8 @@ struct Record {
   nen: string;
   results: []Outcome;
   notes: []string;
+  // What only the person here needs: it may name files that nobody else has.
+  asides: []string;
   before: []Earlier;
 }
 

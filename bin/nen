@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Starts nen, and builds it first when its source is newer than the last build. Needs `ags` only for that.
+# A failure here is "could not verify" (2): a 1 would read as red.
+fail() { echo "nen: could not start: $1" >&2; exit 2; }
+self=${BASH_SOURCE[0]}
+while [ -L "$self" ]; do
+  link=$(readlink "$self") || fail "cannot follow the link $self"
+  case $link in /*) self=$link ;; *) self=${self%/*}/$link ;; esac
+done
+[[ $self == */* ]] || self=./$self
+home=$(cd -P -- "${self%/*}/.." && pwd) || fail "cannot find its own folder"
+built=$home/.build/nen
+ags=${NEN_AGS:-$(type -P ags)}
+
+# The source itself is compared, not its age: a copy can keep an old date.
+now=
+for file in "$home"/bin/nen "$home"/lib/*.* "$home"/lib/nen/*.*; do
+  IFS= read -r -d '' text < "$file"
+  now+="$file"$'\n'"$text"
+done
+was=; [ ! -f "$built" ] || IFS= read -r -d '' was 2>/dev/null < "$home/.build/source"
+if [ "$now" != "$was" ] || [ "$ags" -nt "$built" ]; then
+  [ -n "$ags" ] || fail "it has to be built, and the AgentScript compiler, ags, is not on PATH"
+  mkdir -p "$home/.build" || fail "cannot write $home/.build"
+  said=$("$ags" build --target=go -o "$built.$$" "$home/lib/main.agent" 2>&1) || { echo "$said" >&2; fail "its source does not build"; }
+  "$ags" version > "$home/.build/compiler" && mv -f "$built.$$" "$built" && printf %s "$now" > "$home/.build/source" || fail "cannot write $home/.build"
+fi
+# These would make the runtime record or replay this run, and it answers 0 or 1 of its own then.
+unset AGS_RECORD AGS_REPLAY AGS_FORK AGS_WITH AGS_RESUME AGS_ALLOW_LIVE AGS_DRYRUN "${!AGS_PROCESS_@}"
+shopt -s execfail
+exec "$built" "$home" "$@"
+fail "$built does not run"

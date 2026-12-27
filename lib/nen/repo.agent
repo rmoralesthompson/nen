@@ -1,0 +1,190 @@
+// Everything nen asks of git, and how it runs any program at all.
+import bytes;
+import fs;
+import list;
+import process;
+import strings;
+
+struct Done {
+  code: int;
+  out: string;
+  error: string;
+  full: bool;
+}
+
+struct Repo {
+  root: string;
+  state: string;
+}
+
+// A file at a commit. One that is not there is not the same as an empty one.
+struct File {
+  there: bool;
+  text: string;
+}
+
+// Git exports these into hooks, where they outrank the directory a command runs in. The
+// GIT_CONFIG family is input a person set, so it stays.
+fn routing() -> []string {
+  return strings.fields("GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_NAMESPACE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE");
+}
+
+// Runs one of nen's own helpers. /usr/bin/env finds it on the caller's PATH, which the runtime does not do.
+fn call(c: process.Command, name: string) -> Result<Done> @effects(env, exec) {
+  const o = try process.runInheriting(process.within(c, 1h), routing());
+  const full = o.termination == "output-limit";
+  try refuse(o.termination != "exited" && !full, name + " did not finish: " + o.termination);
+  try refuse(o.exitCode == 127 && !full, name + " did not run: " + strings.trim(bytes.toString(o.stderr)));
+  return ok(Done(code: o.exitCode, out: bytes.toString(o.stdout), error: strings.trim(bytes.toString(o.stderr)), full: full));
+}
+
+fn program(dir: string, args: []string) -> process.Command {
+  return process.command("/usr/bin/env", args) |> process.inDir(dir);
+}
+
+fn ask(dir: string, args: []string) -> Result<Done> @effects(env, exec) {
+  return call(program(dir, list.concat(["git"], args)), "git");
+}
+
+// Trailing line ends off, as a shell's $(...) does.
+fn chomp(s: string) -> string {
+  if strings.hasSuffix(s, "\n") {
+    return chomp(strings.trimSuffix(s, "\n"));
+  }
+  return s;
+}
+
+fn need(d: Done, what: string) -> Result<Done> {
+  try refuse(d.full, "git " + what + " printed more than nen can read");
+  try refuse(d.code != 0, "git " + what + " failed: " + d.error);
+  return ok(d);
+}
+
+fn git(dir: string, args: []string) -> Result<string> @effects(env, exec) {
+  const d = try need(try ask(dir, args), args[0]);
+  return ok(chomp(d.out));
+}
+
+// A character that a string literal cannot spell.
+fn octet(code: int) -> string {
+  const b = bytes.alloc(1);
+  bytes.set(b, 0, code);
+  return bytes.toString(b);
+}
+
+// Ends the caller with `why` when `wrong` holds.
+fn refuse(wrong: bool, why: string) -> Result<int> {
+  if wrong {
+    return err(why);
+  }
+  return ok(0);
+}
+
+// Refuses text that does not show what it says. A lone carriage return, for one, ends a line where a person reads
+// it and not where bash does, so `true #` could hide the command after it.
+fn visible(text: string, what: string) -> Result<int> {
+  const b = bytes.fromString(strings.replace(text, octet(13) + "\n", "\n"));
+  const controls = list.filter(
+    list.seq(bytes.len(b)),
+    (i: int) => b[i] == 127 || b[i] < 32 && b[i] != 9 && b[i] != 10
+  );
+  const breaks = list.filter(
+    [133, 168, 169],
+    (c: int) => strings.contains(text, if_(c == 133, octet(194), octet(226) + octet(128)) + octet(c))
+  );
+  return refuse(len(controls) + len(breaks) > 0, what + " holds a control character, which can hide what it says");
+}
+
+// The names in a NUL-separated list. A list cut off at the runtime's limit says so.
+fn names(d: Done) -> []string {
+  const parts = strings.split(d.out, octet(0));
+  const whole = list.take(parts, len(parts) - 1);
+  return list.concat(whole, if_(d.full, ["... and more than nen can list"], []));
+}
+
+fn open(cwd: string) -> Result<Repo> @effects(env, exec) {
+  const top = try ask(cwd, ["rev-parse", "--show-toplevel"]);
+  try refuse(top.code != 0 || chomp(top.out) == "", "this is not a git working tree");
+  const root = chomp(top.out);
+  const common = try git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return ok(Repo(root: root, state: common + "/nen"));
+}
+
+// The full id of a commit, or "". `rev-parse` without --verify would echo a bad name back.
+fn commitOf(r: Repo, name: string) -> Result<string> @effects(env, exec) {
+  const found = try ask(r.root, ["rev-parse", "--verify", "--quiet", name + "^{commit}"]);
+  return ok(if_(found.code == 0, chomp(found.out), ""));
+}
+
+fn branchOf(r: Repo) -> Result<string> @effects(env, exec) {
+  const found = try ask(r.root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  try refuse(found.code != 0, "HEAD is detached, so there is no branch whose approval could be read");
+  return ok(chomp(found.out));
+}
+
+// Whether HEAD contains the commit. Git's 1 is "no"; anything else means it could not say.
+fn holds(r: Repo, commit: string) -> Result<bool> @effects(env, exec) {
+  const found = try ask(r.root, ["merge-base", "--is-ancestor", commit, "HEAD"]);
+  try refuse(found.code > 1, "git could not compare " + commit + " with HEAD");
+  return ok(found.code == 0);
+}
+
+// The branch that slices merge into, or "".
+fn mainOf(r: Repo) -> Result<string> @effects(env, exec) {
+  const head = "refs/remotes/origin/HEAD";
+  const remote = try ask(r.root, ["symbolic-ref", "--quiet", "--short", head]);
+  for name in [chomp(remote.out), "origin/main", "origin/master", "main", "master"] {
+    if name != "" && try commitOf(r, name) != "" {
+      return ok(name);
+    }
+  }
+  return ok("");
+}
+
+fn show(r: Repo, commit: string, path: string) -> Result<File> @effects(env, exec) {
+  const found = try ask(r.root, ["show", commit + ":" + path]);
+  try refuse(found.full, path + " is larger than nen can read");
+  return ok(File(there: found.code == 0, text: found.out));
+}
+
+// Paths that differ from HEAD, untracked ones included, ignored ones not. An empty `only` is all of them.
+fn dirty(r: Repo, only: string) -> Result<[]string> @effects(env, exec) {
+  const args = ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--", ":(top,literal)" + only];
+  const found = try ask(r.root, args);
+  try refuse(found.code != 0 && !found.full, "git status failed: " + found.error);
+  return ok(list.map(names(found), (n: string) => strings.substring(n, 3, len(n))));
+}
+
+// Filtered beside git, because a whole tree can be longer than what the runtime captures.
+fn submodules(r: Repo, commit: string) -> Result<[]string> @effects(env, exec) {
+  const filter = "git ls-tree -r \"$1\" | sed -n 's/^160000 [^\t]*\t//p'";
+  const c = program(r.root, ["bash", "-o", "pipefail", "-c", filter, "nen", commit]);
+  const found = try call(c, "bash");
+  const rows = strings.lines((try need(found, "ls-tree")).out);
+  return ok(list.filter(rows, (row: string) => row != ""));
+}
+
+// The tree the work would have if it were all committed. Neither the person's index nor the object store is
+// written: an untracked file may be large, or a secret, and git would keep it. Both live in `scratch` instead.
+fn shadow(r: Repo, scratch: string, args: []string) -> Result<Done> @effects(env, exec) {
+  const real = try git(r.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+  const quoted = "\"" + strings.replace(strings.replace(real, "\\", "\\\\"), "\"", "\\\"") + "\"";
+  const c = program(r.root, list.concat(["git"], args))
+    |> process.withEnv("GIT_INDEX_FILE", scratch + "/index")
+    |> process.withEnv("GIT_OBJECT_DIRECTORY", scratch + "/objects")
+    |> process.withEnv("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted);
+  return call(c, "git");
+}
+
+fn snapshot(r: Repo, scratch: string) -> Result<string> @effects(env, exec) {
+  try need(try shadow(r, scratch, ["read-tree", "HEAD"]), "read-tree");
+  try need(try shadow(r, scratch, ["add", "--all", "--", ":/"]), "add");
+  const tree = try need(try shadow(r, scratch, ["write-tree"]), "write-tree");
+  return ok(chomp(tree.out));
+}
+
+fn changed(r: Repo, scratch: string, before: string, after: string) -> Result<[]string> @effects(env, exec) {
+  const found = try shadow(r, scratch, ["diff-tree", "-r", "-z", "--name-only", before, after]);
+  try refuse(found.code != 0 && !found.full, "git diff-tree failed: " + found.error);
+  return ok(names(found));
+}

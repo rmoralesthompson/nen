@@ -1,0 +1,215 @@
+// The finish line, and the approval that binds a branch to it.
+import bytes;
+import digest;
+import fs;
+import list;
+import process;
+import strings;
+import time;
+
+struct Wish {
+  spec: string;
+  slice: string;
+  base: string;
+  reviewers: []string;
+  calls: int;
+  draft: bool;
+}
+
+struct Approval {
+  spec: string;
+  slice: string;
+  base: string;
+  commands: []string;
+  commit: string;
+  prepare: string;
+  branch: string;
+}
+
+// The approval that counts, and every other one the branch holds.
+struct Vow {
+  now: Approval;
+  others: []Approval;
+}
+
+fn nameOf(spec: string, slice: string) -> string {
+  return if_(slice == "", spec, spec + "#" + slice);
+}
+
+// Length before content, so that no two lists of strings have the same digest.
+fn packed(parts: []string) -> string {
+  return digest.sha256hex(bytes.fromString(list.join(list.map(parts, (p: string) => str(len(p)) + ":" + p), "")));
+}
+
+// How many backticks open or close a block here, or 0. An opening fence has none after its info string.
+fn fence(line: string) -> int {
+  const ticks = len(list.takeWhile(strings.split(line, ""), (c: string) => c == "`"));
+  const more = strings.contains(strings.substring(line, ticks, len(line)), "`");
+  return if_(ticks < 3 || more, 0, ticks);
+}
+
+// The commands under `## Done is`: the fenced block straight after the slice's label, or the only
+// block when no slice is named. Anything that does not read that way is refused, never guessed at.
+fn finishLine(text: string, slice: string) -> Result<[]string> @effects(env, exec) {
+  try visible(text, "the spec");
+  const label = slice + ":";
+  let inside = false;
+  let open = 0;
+  let sections = 0;
+  let armed = slice == "";
+  let blocks = 0;
+  let block: []string = [];
+  let commands: []string = [];
+  for line in strings.lines(text) {
+    const bare = strings.trim(line);
+    if open > 0 {
+      if fence(bare) >= open && strings.replace(bare, "`", "") == "" {
+        open = 0;
+        if inside && armed {
+          blocks = blocks + 1;
+          commands = block;
+          armed = slice == "";
+        }
+      } else if bare != "" && !strings.hasPrefix(bare, "#") {
+        block = list.concat(block, [bare]);
+      }
+    } else if fence(line) > 0 {
+      open = fence(line);
+      block = [];
+    } else if strings.hasPrefix(line, "## ") {
+      inside = strings.toLower(strings.trim(strings.substring(line, 3, len(line)))) == "done is";
+      sections = sections + if_(inside, 1, 0);
+      armed = slice == "";
+    } else if inside && slice != "" && bare != "" {
+      armed = bare == label;
+    }
+  }
+  const spot = if_(slice == "", "the block", "the block after `" + label + "`");
+  try refuse(open > 0, "the spec has a code block that never ends");
+  try refuse(sections != 1, "the spec needs one `## Done is` section, and has " + str(sections));
+  try refuse(blocks != 1, "`## Done is` needs " + spot + " exactly once, and has it " + str(blocks) + " times");
+  try refuse(len(commands) == 0, spot + " under `## Done is` holds no command");
+  for command in commands {
+    const parsed = try call(program("/", ["bash", "-n", "-c", command]), "bash");
+    try refuse(parsed.code != 0 || parsed.error != "" || strings.hasSuffix(command, "\\"), "this finish line is not one whole command: " + command);
+  }
+  return ok(commands);
+}
+
+// The spec with the mark of its approval. It goes above the first section or code block, where it cannot land
+// inside a finish line.
+fn marked(text: string, slice: string, now: string) -> string {
+  const lines = strings.lines(text);
+  let top = 0 - 1;
+  let status = 0 - 1;
+  let title = 0 - 1;
+  for i in list.seq(len(lines)) {
+    if top < 0 {
+      if strings.hasPrefix(lines[i], "## ") || strings.hasPrefix(lines[i], "```") {
+        top = i;
+      } else if status < 0 && strings.hasPrefix(lines[i], "**Status**") {
+        status = i;
+      } else if title < 0 && strings.hasPrefix(lines[i], "# ") {
+        title = i;
+      }
+    }
+  }
+  const words = "**Approved** — " + if_(slice == "", "", slice + ", ") + strings.replace(strings.replace(now, "T", " "), "Z", " UTC");
+  const after = if_(top < 0, 0 - 1, if_(status >= 0, status, title));
+  const mark = if_(after < 0, words + "\n", if_(status >= 0, words, "\n" + words + "\n"));
+  const parts = [list.take(lines, after + 1), [mark], list.drop(lines, after + 1)];
+  return list.join(list.flatten(parts), "\n");
+}
+
+fn approve(r: Repo, cwd: string, wish: Wish) -> Result<Approval> @effects(env, exec, fs, time) {
+  const branch = try branchOf(r);
+  const path = fs.realpath(if_(strings.hasPrefix(wish.spec, "/"), "", cwd + "/") + wish.spec);
+  try refuse(!path.ok, "there is no spec " + wish.spec);
+  const root = try fs.realpath(r.root) + "/";
+  try refuse(!strings.hasPrefix(path.value, root), wish.spec + " is outside this repository");
+  const name = strings.trimPrefix(path.value, root);
+  const committed = try show(r, "HEAD", name);
+  try refuse(!committed.there || len(try dirty(r, name)) > 0, "commit " + name + " first: what is approved has to be in git");
+  const commands = try finishLine(committed.text, wish.slice);
+  try settings((try show(r, "HEAD", "nen.toml")).text);
+  const start = try startOf(r, wish.base);
+  const full = nameOf(name, wish.slice);
+  const said = ["nen: approve " + full, "", "Nen-Slice: " + full, "Nen-Branch: " + branch, "Nen-Base: " + start, "Nen-Finish: " + packed(commands)];
+  const review = list.map(wish.reviewers, (one: string) => "Nen-Reviewer: " + one);
+  const allowed = ["Nen-Review-Calls: " + str(wish.calls), "Nen-Draft-PR: " + if_(wish.draft, "yes", "no")];
+  const message = list.join(list.flatten([said, review, allowed]), "\n");
+  const now = time.iso(try time.now());
+  try fs.write(path.value, marked(committed.text, wish.slice, now));
+  const args = ["git", "commit", "--quiet", "--message", message, "--only", "--", ":(top,literal)" + name];
+  const before = try commitOf(r, "HEAD");
+  const done = call(program(r.root, args) |> process.withLiveOutput(), "git");
+  const after = commitOf(r, "HEAD");
+  if after.ok && after.value == before {
+    try fs.write(path.value, committed.text);
+  }
+  try refuse(!done.ok || done.value.code != 0, "git did not commit the approval");
+  return ok((try current(r)).now);
+}
+
+fn startOf(r: Repo, base: string) -> Result<string> @effects(env, exec) {
+  let named = base;
+  if base == "" {
+    const trunk = try mainOf(r);
+    try refuse(trunk == "", "there is no main branch, so name a --base");
+    named = try git(r.root, ["merge-base", trunk, "HEAD"]);
+  }
+  const start = try commitOf(r, named);
+  try refuse(start == "", "the base " + named + " is not a commit here");
+  try refuse(!try holds(r, start), "this branch does not contain the base " + named);
+  return ok(start);
+}
+
+fn trailer(message: string, name: string) -> string {
+  const key = name + ": ";
+  return list.reduce(
+    strings.lines(message),
+    "",
+    (value: string, line: string) => if_(strings.hasPrefix(line, key), strings.trimPrefix(line, key), value)
+  );
+}
+
+// The newest approval of this branch, with every other one it holds, whatever branch or slice they name.
+// One that has reached the main branch belongs to a finished slice.
+fn current(r: Repo) -> Result<Vow> @effects(env, exec) {
+  const branch = try branchOf(r);
+  const trunk = try mainOf(r);
+  const spent = if_(trunk != "" && trunk != branch, ["--not", trunk], []);
+  const args = ["log", "-z", "--topo-order", "--format=%H%n%B", "--grep=^Nen-Slice: ", "HEAD"];
+  const log = try git(r.root, list.concat(args, spent));
+  let mine = list.new<Approval>();
+  let others = list.new<Approval>();
+  for entry in strings.split(log, octet(0)) {
+    if entry != "" {
+      const commit = strings.substring(entry, 0, strings.indexOf(entry, "\n"));
+      const one = try approvalIn(r, commit, entry);
+      if one.branch == branch && len(mine) == 0 {
+        list.push(mine, one);
+      } else {
+        list.push(others, one);
+      }
+    }
+  }
+  if len(mine) == 0 {
+    try refuse(try git(r.root, ["rev-parse", "--is-shallow-repository"]) == "true", "this clone is shallow and shows no approval: run `git fetch --unshallow`, then try again");
+    return err("nothing is approved on branch " + branch + ": run `nen begin <spec>`");
+  }
+  const base = mine[0].base;
+  try refuse(try commitOf(r, base) == "" || !try holds(r, base), "the approved base " + strings.substring(base, 0, 12) + " is not part of this branch, or is out of sight in a shallow clone, which `git fetch --unshallow` mends");
+  return ok(Vow(now: mine[0], others: list.items(others)));
+}
+
+fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @effects(env, exec) {
+  const about = trailer(message, "Nen-Slice");
+  const cut = if_(strings.contains(about, "#"), strings.indexOf(about, "#"), len(about));
+  const spec = strings.substring(about, 0, cut);
+  const slice = strings.substring(about, cut + 1, len(about));
+  const commands = try finishLine((try show(r, commit, spec)).text, slice);
+  try refuse(packed(commands) != trailer(message, "Nen-Finish"), "the approval " + strings.substring(commit, 0, 12) + " does not match the finish line in its own commit");
+  const config = try settings((try show(r, commit, "nen.toml")).text);
+  return ok(Approval(spec: spec, slice: slice, base: trailer(message, "Nen-Base"), commands: commands, commit: commit, prepare: config.prepare, branch: trailer(message, "Nen-Branch")));
+}

@@ -1,0 +1,8 @@
+{
+  "name": "nen/test",
+  "version": "0.1.0",
+  "language": "^0.1",
+  "exports": ["nen_test.agent"],
+  "dependencies": { "nen/nen": { "path": "../lib/nen" } },
+  "native": null
+}

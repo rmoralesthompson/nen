@@ -1,0 +1,8 @@
+{
+  "name": "nen/cli",
+  "version": "0.1.0",
+  "language": "^0.1",
+  "exports": ["main.agent"],
+  "dependencies": { "nen/nen": { "path": "nen" } },
+  "native": null
+}

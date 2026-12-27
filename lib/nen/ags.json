@@ -1,0 +1,7 @@
+{
+  "name": "nen/nen",
+  "version": "0.1.0",
+  "language": "^0.1",
+  "exports": ["cli.agent", "repo.agent", "settings.agent", "vow.agent", "evidence.agent", "place.agent", "operate.agent"],
+  "native": null
+}

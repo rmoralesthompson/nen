@@ -1,0 +1,95 @@
+// Where a finish line runs: the working copy as it stands, or a fresh checkout of one commit.
+import fs;
+import list;
+import option;
+import rng;
+import strings;
+import sys;
+
+// The folder comes from the environment, so it is checked before anything is made or removed under it.
+fn temporary(value: string) -> Result<string> @declassify {
+  if value == "" {
+    return ok("/tmp");
+  }
+  try refuse(!strings.hasPrefix(value, "/"), "TMPDIR is not an absolute path: " + value);
+  return ok(value);
+}
+
+// A name for this run's own folder. Chosen before anything is made, so that whoever cleans up knows it.
+fn scratchName() -> Result<string> @effects(env, rng) {
+  const base = try temporary(option.unwrapOr(try sys.env("TMPDIR"), ""));
+  return ok(base + "/nen-ready-" + strings.replace(str(try rng.entropy()), "-", "0"));
+}
+
+fn parent(path: string) -> string {
+  const parts = strings.split(path, "/");
+  return list.join(list.take(parts, len(parts) - 1), "/");
+}
+
+fn last(path: string) -> string {
+  const parts = strings.split(path, "/");
+  return parts[len(parts) - 1];
+}
+
+fn checkoutIn(r: Repo, folder: string) -> string {
+  return folder + "/" + last(r.root);
+}
+
+// Removes a checkout, if it was made, with the folder of its run. Safe to repeat. Only this one:
+// `git worktree prune` would also drop a person's worktree on a disk that is not mounted.
+fn clean(r: Repo, checkout: string) -> Result<int> @effects(env, exec) {
+  const gone = call(program("/", ["rm", "-rf", "--", parent(checkout)]), "rm");
+  const dropped = try ask(r.root, ["worktree", "remove", "--force", checkout]);
+  return ok(0);
+}
+
+// Clears what killed runs left: their checkouts, wherever those are, and their folders in `beside`. A run holds the
+// lock in its folder for as long as it lives. A folder without that file is somebody else's, whatever its name.
+fn sweep(r: Repo, beside: string) -> Result<int> @effects(env, exec, fs) {
+  const listed = strings.split(
+    try git(r.root, ["worktree", "list", "--porcelain", "-z"]),
+    octet(0)
+  );
+  const trees = list.filter(listed, (line: string) => strings.hasPrefix(line, "worktree "))
+    |> list.map((line: string) => strings.trimPrefix(line, "worktree "));
+  const near = fs.list(beside);
+  const folders = list.map(
+    if_(near.ok, near.value, []),
+    (name: string) => checkoutIn(r, beside + "/" + name)
+  );
+  for path in list.concat(trees, folders) {
+    const folder = parent(path);
+    if strings.hasPrefix(last(folder), "nen-ready-") {
+      const root = fs.root(folder);
+      const there = fs.exists(folder);
+      const lock = fs.exists(folder + "/lock");
+      const ours = root.ok && lock.ok && lock.value && fs.holdAt(root.value, "lock").value;
+      if ours || there.ok && !there.value {
+        try clean(r, path);
+      }
+      const closed = fs.closeRoot(root.value);
+    }
+  }
+  return ok(0);
+}
+
+// Makes the run's folder, private to the person, and holds its lock until nen ends.
+fn claim(folder: string) -> Result<int> @effects(fs) {
+  try refuse(!try fs.mkdir(folder, 448), folder + " is already there");
+  try refuse(!try fs.holdAt(try fs.root(folder), "lock"), "the lock in " + folder + " is taken");
+  return fs.mkdirAll(folder + "/objects");
+}
+
+// Without the repository's hooks: a post-checkout hook is not part of what is tested. And whole, even when the
+// person's own working copy is sparse.
+fn checkout(r: Repo, folder: string, commit: string) -> Result<string> @effects(env, exec) {
+  const path = checkoutIn(r, folder);
+  const plain = ["-c", "core.hooksPath=/dev/null", "-c", "core.sparseCheckout=false"];
+  try git(
+    r.root,
+    list.concat(plain, ["worktree", "add", "--quiet", "--detach", path, commit])
+  );
+  const seen = try git(path, list.concat(plain, ["status", "--porcelain"]));
+  try refuse(seen != "", "the fresh checkout is not what was committed: " + seen);
+  return ok(path);
+}

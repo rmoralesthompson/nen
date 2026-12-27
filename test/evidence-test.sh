@@ -252,6 +252,8 @@ stopping() {
   kill -TERM $first $pid; wait $first $pid
   start; kill -KILL $pid; wait $pid 2>/dev/null; sleep 1
   if pgrep -f "^sleep 32.$$\$" >/dev/null; then fail "a killed ready left its command running"; pkill -f "^sleep 32.$$\$"; else pass; fi
+  local both; both=$PWD; repo vanished 'rm -rf "$(dirname "$PWD")"; touch "$SCRATCH_LOG.started"; sleep '"32.$$"; start; kill -TERM $pid; wait $pid
+  holds "a stopped run whose folder is gone leaves git nothing either" test "$(checkouts)" -eq 1; cd "$both"
   printf 'limit = "1s"\n' > nen.toml; commit
   mkdir "$TMPDIR/nen-ready-9"; touch "$TMPDIR/nen-ready-9/lock"; want 2 "ready after one that was killed outright" "$NEN" ready
   holds "the next run clears a killed one's checkout" test "$(checkouts)" -eq 1

@@ -241,9 +241,9 @@ fn deaf() -> Result<int> @effects(signal) {
   return ok(0);
 }
 
-// What a stopped run may have left. Nothing, when it had not made its folder yet.
+// What a stopped run may have left. Its own clean-up may have been cut short between the folder and the worktree.
 fn tidy(job: Job) -> Result<int> @effects(env, exec, fs) {
-  try refuse(job.scratch == "" || !try fs.exists(job.scratch), "nothing to clean");
+  try refuse(job.scratch == "", "nothing to clean");
   const r = try open(job.cwd);
   return clean(r, checkoutIn(r, job.scratch));
 }

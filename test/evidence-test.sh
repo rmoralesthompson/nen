@@ -213,6 +213,8 @@ records() {
   mkdir "$SCRATCH/other"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$SCRATCH/other/"; echo '// changed' >> "$SCRATCH/other/lib/nen/cli.agent"
   want 0 "ready by another nen" "$SCRATCH/other/bin/nen" ready; holds "a changed nen runs it itself" test "$(wc -l < "$SCRATCH_LOG")" -eq 3
   mkdir "$SCRATCH/arch"; printf '#!/bin/sh\necho Other machine\n' > "$SCRATCH/arch/uname"; chmod +x "$SCRATCH/arch/uname"
+  mkdir "$SCRATCH/second"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$SCRATCH/second/"
+  want 0 "ready by a second install of the same nen" "$SCRATCH/second/bin/nen" ready; says "shares the evidence" "already green"
   want 0 "ready on another kind of machine" env PATH="$SCRATCH/arch:$PATH" "$NEN" ready; holds "another machine runs it itself" test "$(wc -l < "$SCRATCH_LOG")" -eq 4
   repo twice 'no-such-program-here'; want 2 "could not verify, once" "$NEN" ready; want 2 "and again" "$NEN" ready
   local record; for record in .git/nen/evidence/*.json; do printf '{"answer":"green","key":"another"}' > "$record"; done
@@ -220,6 +222,10 @@ records() {
   for record in .git/nen/evidence/*.json; do echo '{' > "$record"; done; want 2 "nor one that does not read" "$NEN" ready
   repo lucky 'test -n "${LUCKY:-}"'; want 1 "red" "$NEN" ready; want 0 "green on another try" env LUCKY=1 "$NEN" ready
   says "the red one is not forgotten" "red before"
+  repo beside 'n=$RUN; touch "$SCRATCH_LOG.$n"; sleep "$n"; [ "$n" != 3 ]'; RUN=3 "$NEN" ready >/dev/null 2>&1 & local pid=$!; for _ in $(seq 100); do [ -f "$SCRATCH_LOG.3" ] && break; sleep 0.1; done
+  want 0 "green beside one that ends red first" env RUN=6 "$NEN" ready; says "the red one is told" "red before"; if grep -q "could not verify" <<<"$out"; then fail "a run counts itself or a running one as a failure"; else pass; fi; wait $pid
+  repo burns 'rm -rf "$(dirname "$PWD")"'; "$NEN" ready >/dev/null 2>&1; holds "a run whose folder went is no earlier failure of itself" python3 -c 'import glob,json; [f]=glob.glob(".git/nen/evidence/*.json"); r=json.load(open(f)); assert r["results"] and r["before"] == [] and r["run"] == "", r'
+  cd "$SCRATCH/lucky" || exit 1
   want 0 "nor when it is reused" "$NEN" ready; says "the red one is still told" "red before"
   want 0 "nor when it runs once more" env LUCKY=1 "$NEN" ready --again; says "the red one is told for good" "red before"
   repo later 'a-tool-for-later'; want 2 "before the program is there" "$NEN" ready

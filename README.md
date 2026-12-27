@@ -172,4 +172,4 @@ What Nen cannot tell you is whether the finish line was worth approving, or whet
 bash test/run.sh
 ```
 
-Runs every test script, in about two minutes. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.
+Runs every test script, in about three minutes. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.

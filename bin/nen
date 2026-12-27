@@ -12,11 +12,12 @@ home=$(cd -P -- "${self%/*}/.." && pwd) || fail "cannot find its own folder"
 built=$home/.build/nen
 ags=${NEN_AGS:-$(type -P ags)}
 
-# The source itself is compared, not its age: a copy can keep an old date.
+# The source itself is compared, not its age: a copy can keep an old date. Its names are those inside this folder, so
+# that two installs of the same source are the same nen and share their evidence.
 now=
 for file in "$home"/bin/nen "$home"/lib/*.* "$home"/lib/nen/*.*; do
   IFS= read -r -d '' text < "$file"
-  now+="$file"$'\n'"$text"
+  now+="${file#"$home"/}"$'\n'"$text"
 done
 was=; [ ! -f "$built" ] || IFS= read -r -d '' was 2>/dev/null < "$home/.build/source"
 if [ "$now" != "$was" ] || [ "$ags" -nt "$built" ]; then

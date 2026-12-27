@@ -295,8 +295,8 @@ fn framed(h: Handoff) -> string {
   return "--- handoff " + mark + " ---\n" + chomp(h.view) + "\n--- end of handoff " + mark + " ---";
 }
 
-// The text for a fresh session.
-fn kickoff(r: Repo, h: Handoff) -> Result<int> @effects(env, exec) {
+// The text for a fresh session, with what git says now.
+fn kickoff(r: Repo, h: Handoff) -> Result<string> @effects(env, exec) {
   try refuse(
     list.contains(["Done", "Closed"], h.status),
     "handoff/" + h.name + " is " + h.status + ", so there is nothing to resume"
@@ -310,8 +310,7 @@ fn kickoff(r: Repo, h: Handoff) -> Result<int> @effects(env, exec) {
     ""
   ];
   const lines = list.flatten([intro, try facts(r), ["", framed(h)]]);
-  io.println(list.join(lines, "\n"));
-  return ok(0);
+  return ok(list.join(lines, "\n"));
 }
 
 fn handOff(job: Job, r: Repo) -> Result<int> @effects(env, exec, fs, time) {
@@ -339,7 +338,8 @@ fn handOff(job: Job, r: Repo) -> Result<int> @effects(env, exec, fs, time) {
     io.eprintln("nen: handoff/" + h.name + if_(h.branch == "", " names no branch", " is in progress, so somebody may be at work on it"));
   }
   if job.action == "handoff kickoff" {
-    return kickoff(r, h);
+    io.println(try kickoff(r, h));
+    return ok(0);
   }
   io.print(if_(job.action == "handoff current", h.view, "handoff/" + h.name + "\n"));
   return ok(0);

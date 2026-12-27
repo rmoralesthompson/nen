@@ -43,14 +43,16 @@ struct Record {
   // What only the person here needs: it may name files that nobody else has.
   asides: []string;
   before: []Earlier;
+  // The folder of the run while it is under way: its lock is held for as long as the run lives.
+  run: string;
 }
 
-fn codeOf(answer: string) -> int {
+fn codeOf(answer: string) -> int @assumes(if_, "585658d78bc19fb1f196fd4992b81167") {
   return if_(answer == "green", 0, if_(answer == "red", 1, 2));
 }
 
 // Red outranks "could not verify", which outranks green. Nothing at all is not green.
-fn worst(answers: []string) -> string {
+fn worst(answers: []string) -> string @assumes(if_, "585658d78bc19fb1f196fd4992b81167") {
   const passed = list.filter(answers, (a: string) => a == "green");
   const all = len(answers) > 0 && len(passed) == len(answers);
   return if_(
@@ -72,19 +74,47 @@ fn machine() -> Result<string> @effects(env, exec) {
 }
 
 // All that a result is tied to.
-fn keyOf(operation: string, commit: string, tree: string, base: string, commands: []string, prepare: string, nen: string, host: string) -> string {
+fn keyOf(operation: string, commit: string, tree: string, base: string, commands: []string, prepare: string, nen: string, host: string) -> string @assumes(packed, "58eb91cb8bc19fb1f196fd49ece8c0c2") {
   return packed([operation, commit, tree, base, packed(commands), prepare, nen, host]);
 }
 
 struct Kept {
   found: bool;
+  running: bool;
   record: Record;
 }
 
-fn recall(r: Repo, key: string) -> Kept @effects(fs) {
+fn recall(r: Repo, key: string) -> Kept @effects(fs) @assumes(Kept, "ee050e43") @assumes(Record, "b32af68b") @assumes(Repo, "156df4c2") @assumes(alive, "ac51da396c6de22ff196fd493c22be10") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") {
   const text = fs.read(r.state + "/evidence/" + key + ".json");
   const old = json.decode<Record>(if_(text.ok, text.value, ""));
-  return Kept(found: old.ok && old.value.key == key, record: old.value);
+  let was = old.value;
+  const running = old.ok && was.run != "" && alive(was.run);
+  if running {
+    was.notes = ["it is still running"];
+  }
+  return Kept(found: old.ok && was.key == key, running: running, record: was);
+}
+
+// Whether a run still holds the lock in its folder.
+fn alive(folder: string) -> bool @effects(fs) {
+  const lock = fs.exists(folder + "/lock");
+  if !lock.ok || !lock.value {
+    return false;
+  }
+  const root = fs.root(folder);
+  const mine = fs.holdAt(root.value, "lock");
+  const closed = fs.closeRoot(root.value);
+  return mine.ok && !mine.value;
+}
+
+// Every earlier answer that was not green, for the run in the folder `own`. One that is still to come is none.
+fn earlierIn(old: Kept, own: string) -> []Earlier {
+  const was = old.record;
+  const counts = old.found && !old.running && was.run != own && was.answer != "green";
+  return list.concat(
+    was.before,
+    if_(counts, [Earlier(answer: was.answer, at: was.at, why: "")], [])
+  );
 }
 
 fn keep(r: Repo, record: Record) -> Result<int> @effects(fs) {

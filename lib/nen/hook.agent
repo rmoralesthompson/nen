@@ -102,24 +102,27 @@ fn plainly(id: string) -> Result<string> @declassify {
   return ok(id);
 }
 
-// Whether the reply holds the kickoff, or none is needed any more.
-fn carried(one: Owed, reply: string) -> Result<bool> @effects(env, exec, fs) {
-  const all_ = try handoffs(Repo(root: one.root, state: ""));
+// Whether the reply holds the whole kickoff, as it would be printed now, or none is needed any more.
+fn carried(one: Owed, reply: string) -> Result<bool> @effects(env, exec, fs) @assumes(Handoff, "bd3f3979") @assumes(Owed, "aef5b98e") @assumes(Repo, "156df4c2") @assumes(after, "2eff51a98bc19fb1f196fd49ece8c0c2") @assumes(handoffs, "809d1c3f6c6de22ff196fd49ece8c0c2") @assumes(kickoff, "e8088e7123c25c72f196fd49436851a9") @assumes(octet, "0428bb818bc19fb1f196fd493c22be10") {
+  const r = Repo(root: one.root, state: "");
+  const all_ = try handoffs(r);
   const mine = list.filter(all_, (h: Handoff) => h.name == one.name);
   if len(mine) == 0 || len(after(all_, mine[0])) > 0 {
     return ok(true);
   }
   const text = "\n" + strings.replace(reply, octet(13) + "\n", "\n") + "\n";
-  return ok(strings.contains(text, "\n" + greeting(mine[0]) + "\n") && strings.contains(text, "\n" + framed(mine[0]) + "\n"));
+  return ok(strings.contains(text, "\n" + try kickoff(r, mine[0]) + "\n"));
 }
 
 fn kickoffs(e: Event) -> Result<int> @effects(env, exec, fs) {
   const [path, was] = try session(e.session_id);
   let missing: []Owed = [];
+  let unclear: []Owed = [];
   let doubts: []string = [];
   for one in was.owed {
     const seen = carried(one, e.last_assistant_message);
     if !seen.ok {
+      unclear = list.concat(unclear, [one]);
       doubts = list.concat(
         doubts,
         ["nen could not tell whether this reply carries the kickoff of handoff/" + one.name + ": " + str(seen.error)]
@@ -128,12 +131,14 @@ fn kickoffs(e: Event) -> Result<int> @effects(env, exec, fs) {
       missing = list.concat(missing, [one]);
     }
   }
-  // Asked for once. A reply that still lacks it goes through, and the person is told.
+  // Asked for once. A reply that still lacks it goes through, and the person is told. Only the model reads what is
+  // asked, so a doubt beside it stays owed too.
   const asks = len(missing) > 0 && !e.stop_hook_active;
+  const left = list.concat(missing, unclear);
   if len(was.owed) > 0 {
     try fs.write(
       path,
-      json.encode(Session(level: was.level, owed: list.take(missing, if_(asks, len(missing), 0))))
+      json.encode(Session(level: was.level, owed: list.take(left, if_(asks, len(left), 0))))
     );
   }
   const each = list.map(missing, (one: Owed) => "`nen handoff kickoff handoff/" + one.name + "` in " + one.root);
@@ -153,26 +158,39 @@ fn held(e: Event) -> Result<int> @effects(env, exec, fs) {
     try refuse(e.hook_event_name != "UserPromptSubmit", "there is no transcript yet at " + e.transcript_path);
     return ok(0);
   }
-  const newest = "tail -n 2000 -- \"$1\" | { grep '\"assistant\"' || [ $? -eq 1 ]; } | tail -n 40";
-  const c = program(
-    "/",
-    ["bash", "-o", "pipefail", "-c", newest, "nen", e.transcript_path]
-  );
+  // The end is enough, unless what came after the answer is longer.
+  const end = try answered(e.transcript_path, "2000");
+  if end.tokens > 0 {
+    return ok(end.tokens);
+  }
+  const whole = try answered(e.transcript_path, "+1");
+  try refuse(whole.tokens == 0 && whole.lost > 0, "the transcript does not say how many tokens the conversation holds, so the context caps are not watched");
+  return ok(whole.tokens);
+}
+
+// `lost` counts the rows that name a model's answer and do not say how many tokens this conversation held.
+struct Answered {
+  tokens: int;
+  lost: int;
+}
+
+// The last answer from a line on, as `tail -n` counts lines.
+fn answered(path: string, from: string) -> Result<Answered> @effects(env, exec) {
+  const newest = "tail -n \"$2\" -- \"$1\" | { grep '\"assistant\"' || [ $? -eq 1 ]; } | tail -n 40";
+  const c = program("/", ["bash", "-o", "pipefail", "-c", newest, "nen", path, from]);
   const found = try need(try call(c, "bash"), "transcript");
-  let tokens = 0;
-  let lost = 0;
+  let last_ = Answered(tokens: 0, lost: 0);
   for line in strings.lines(found.out) {
     const row = json.decode<Row>(line);
     const u = row.value.message.usage;
     const n = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens + u.output_tokens;
-    if row.ok && row.value.kind == "assistant" && n > 0 {
-      tokens = if_(row.value.isSidechain, tokens, n);
+    if row.ok && row.value.kind == "assistant" && n > 0 && !row.value.isSidechain {
+      last_.tokens = n;
     } else if line != "" && !(row.ok && row.value.message.model == "<synthetic>") {
-      lost = lost + 1;
+      last_.lost = last_.lost + 1;
     }
   }
-  try refuse(tokens == 0 && lost > 0, "the transcript does not say how many tokens the conversation holds, so the context caps are not watched");
-  return ok(tokens);
+  return ok(last_);
 }
 
 fn caps(e: Event) -> Result<int> @effects(env, exec, fs) {

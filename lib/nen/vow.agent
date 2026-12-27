@@ -191,7 +191,7 @@ fn trailer(message: string, name: string) -> string {
 
 // The newest approval of this branch, with every other one it holds, whatever branch or slice they name.
 // One that has reached the main branch belongs to a finished slice.
-fn current(r: Repo) -> Result<Vow> @effects(env, exec) {
+fn current(r: Repo) -> Result<Vow> @effects(env, exec) @assumes(Approval, "04ac5edb") @assumes(Repo, "156df4c2") @assumes(Vow, "aa9609cc") @assumes(approvalIn, "a9989e6123c25c72f196fd4923c90cac") @assumes(branchOf, "3479229823c25c72f196fd493c22be10") @assumes(commitOf, "4bac423023c25c72f196fd493c22be10") @assumes(git, "d90585d623c25c72f196fd4903a82349") @assumes(holds, "1b3a026323c25c72f196fd493c22be10") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") @assumes(mainOf, "3479229823c25c72f196fd493c22be10") @assumes(octet, "0428bb818bc19fb1f196fd493c22be10") @assumes(refuse, "a0f0829f8bc19fb1f196fd493c22be10") {
   const branch = try branchOf(r);
   const trunk = try mainOf(r);
   const spent = if_(trunk != "" && trunk != "refs/heads/" + branch, ["--not", trunk], []);
@@ -219,7 +219,7 @@ fn current(r: Repo) -> Result<Vow> @effects(env, exec) {
   return ok(Vow(now: mine[0], others: list.items(others)));
 }
 
-fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @effects(env, exec) {
+fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @effects(env, exec) @assumes(Approval, "04ac5edb") @assumes(File, "5202f844") @assumes(Repo, "156df4c2") @assumes(Settings, "88150da7") @assumes(finishLine, "26080ac523c25c72f196fd493c22be10") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") @assumes(packed, "58eb91cb8bc19fb1f196fd49ece8c0c2") @assumes(refuse, "a0f0829f8bc19fb1f196fd493c22be10") @assumes(settings, "33eb86788bc19fb1f196fd493c22be10") @assumes(show, "e2d5a14923c25c72f196fd493c22be10") @assumes(trailer, "e460dc548bc19fb1f196fd493c22be10") @assumes(trailers, "320f228c8bc19fb1f196fd493c22be10") {
   const about = trailer(message, "Nen-Slice");
   const cut = if_(strings.contains(about, "#"), strings.indexOf(about, "#"), len(about));
   const spec = strings.substring(about, 0, cut);

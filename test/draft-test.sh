@@ -71,6 +71,19 @@ red_answers() {
   slice machine true; mkdir "$SCRATCH/arch"; printf '#!/bin/sh\necho Other machine\n' > "$SCRATCH/arch/uname"; chmod +x "$SCRATCH/arch/uname"; PATH="$SCRATCH/arch:$PATH" "$NEN" ready >/dev/null 2>&1
   want 2 "green on another kind of machine" "$NEN" draft; body; has "is named and does not count" "this commit too, but"
 
+  # One that is still running is neither killed nor an earlier failure.
+  export STARTED=$SCRATCH/started; slice running 'touch "$STARTED"; sleep "${NAP:-0}"'; rm -f "$STARTED"; NAP=6 "$NEN" ready >/dev/null 2>&1 & local pid=$!
+  for _ in $(seq 100); do [ -f "$STARTED" ] && break; sleep 0.1; done
+  want 2 "a ready that is still running" "$NEN" draft; body; has "is told as one" "still running"; hasnt "and not as one that was killed" "did not finish"
+  rm "$STARTED"; NAP=31.$$ "$NEN" ready >/dev/null 2>&1 & local other=$!; for _ in $(seq 100); do [ -f "$STARTED" ] && break; sleep 0.1; done; kill -KILL $other; wait $other 2>/dev/null
+  want 2 "nor does one that was killed beside it" "$NEN" draft; body; has "take its place" "still running"
+  want 0 "another beside it" "$NEN" ready; if grep -q "could not verify" <<<"$out"; then fail "a running one is told as an earlier failure"; else pass; fi
+  wait $pid; holds "which finishes too" test $? -eq 0; want 0 "both are done" "$NEN" draft; body; hasnt "and nothing failed" "could not verify"
+  rm "$STARTED"; NAP=6 "$NEN" ready --again >/dev/null 2>&1 & pid=$!; for _ in $(seq 100); do [ -f "$STARTED" ] && break; sleep 0.1; done
+  want 0 "one that is run again" "$NEN" draft; wait $pid
+  slice behind-it 'touch "$STARTED"; sleep "${NAP:-0}"'; rm -f "$STARTED"; NAP=6 "$NEN" ready >/dev/null 2>&1 & pid=$!; for _ in $(seq 100); do [ -f "$STARTED" ] && break; sleep 0.1; done
+  echo more >> a.txt; commit; want 2 "a commit after the running one" "$NEN" draft; body; has "tells it as running too" "still running"; wait $pid
+
   slice blocked true --reviewer fable:medium; reads unsound '[{"severity":"blocking","path":"a.txt","line":3,"claim":"wrong","reproduction":"run it"}]'; "$NEN" ready >/dev/null 2>&1; "$NEN" review >/dev/null 2>&1
   want 1 "a review that blocks" "$NEN" draft; body; has "the finding is shown" '**blocking** `a.txt:3` `wrong`'
   slice failed true --reviewer fable:medium; echo 'exit 3' > "$HUB/review"; "$NEN" ready >/dev/null 2>&1; "$NEN" review >/dev/null 2>&1; want 2 "a review that came to nothing" "$NEN" draft; body; has "says why" "exit 3"
@@ -108,6 +121,12 @@ P
   want 0 "after a closed one" "$NEN" draft; holds "a new draft" test "$(of 'p["number"], p["draft"]')" = "(5, True)"; holds "is named after the spec" test "$(of 'p["title"]')" = "S1: A spec"
 }
 
+# A place that never answers. It takes the whole limit, so it has a section of its own.
+no_answer() {
+  slice hangs true; mkdir "$SCRATCH/hangs-bin"; printf '#!/bin/sh\n[ "$1" != ls-remote ] || exec sleep 90\nexec %s "$@"\n' "$(type -P git)" > "$SCRATCH/hangs-bin/git"; chmod +x "$SCRATCH/hangs-bin/git"
+  local from=$SECONDS; want 2 "a place that does not answer" env PATH="$SCRATCH/hangs-bin:$PATH" "$NEN" draft; holds "is given up on" test $((SECONDS - from)) -lt 60; holds "before anything is pushed" test -z "$(pushed)"
+}
+
 refusals() {
   slice unasked true; "$NEN" begin spec.md --slice S1 >/dev/null; want 2 "a draft PR that nobody approved" "$NEN" draft; holds "asks GitHub nothing" test ! -e "$HUB/calls"; holds "and pushes nothing" test -z "$(pushed)"
   slice onmain true; mode default; want 2 "the main branch" "$NEN" draft; holds "is not pushed" test -z "$(pushed)"; holds "nor written to" test "$(writes)" -eq 0
@@ -131,6 +150,6 @@ refusals() {
 }
 
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
-[ $# -gt 0 ] || set -- whole_reviews answers red_answers one_pull_request refusals
+[ $# -gt 0 ] || set -- whole_reviews answers red_answers one_pull_request no_answer refusals
 together "$@"
 done_testing

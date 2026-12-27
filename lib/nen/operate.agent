@@ -21,7 +21,7 @@ fn indented(lines: []string, before: string) -> []string {
 }
 
 // Notes on what `ready` would run that is not what was approved.
-fn unapproved(now: Approval, text: Result<string>, prepare: string) -> []string @effects(env, exec) {
+fn unapproved(now: Approval, text: Result<string>, prepare: string) -> []string @effects(env, exec) @assumes(Approval, "04ac5edb") @assumes(differences, "4617ba5123c25c72f196fd49ece8c0c2") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") @assumes(shown, "8a1004418bc19fb1f196fd493c22be10") @assumes(told, "b9f02a348bc19fb1f196fd4903a82349") {
   const title = "prepare changed since it was approved, so this cannot be green";
   const both = ["approved: " + shown(now.prepare), "now: " + shown(prepare)];
   return list.concat(
@@ -108,9 +108,6 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     same.asides = list.concat(asides, [again]);
     return ok(same);
   }
-  const was = [Earlier(answer: old.record.answer, at: old.record.at, why: "")];
-  const failed = old.found && old.record.answer != "green";
-  const before = list.concat(old.record.before, if_(failed, was, []));
   let record = Record(
     key: key,
     operation: job.action,
@@ -126,10 +123,12 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     results: [],
     notes: ["it was started and did not finish"],
     asides: asides,
-    before: before
+    before: earlierIn(old, job.scratch),
+    run: job.scratch
   );
-  // Filed before anything runs, so that one that was killed is not taken for one that nobody started.
-  if fresh && (failed || !old.found) {
+  // Filed before anything runs, so that one that was killed is not taken for one that nobody started. Neither a green
+  // one nor one that another run is still at is replaced.
+  if fresh && !old.running && (!old.found || old.record.answer != "green") {
     try keep(r, record);
   }
   let results: []Outcome = [];
@@ -159,6 +158,9 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
   record.notes = list.concat(changes, told(title, moved));
   record.answer = worst(list.concat(list.map(results, (one: Outcome) => one.answer), doubt));
   record.at = time.iso(try time.now());
+  // Read again, because another run may have filed its answer meanwhile.
+  record.before = earlierIn(recall(r, key), job.scratch);
+  record.run = "";
   try keep(r, record);
   return ok(record);
 }

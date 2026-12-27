@@ -34,7 +34,10 @@ what = path.removeprefix("repos/o/r")
 if not path.startswith("repos/o/r"): fail(404, "Not Found")
 if "down" in mode and method != "GET": fail(502, "Bad Gateway")
 if what == "": out = {"full_name": "" if "nameless" in mode else "o/r", "default_branch": "work" if "default" in mode else "main"}
-elif what == "/commits": out = [{"sha": "0" * 40 if "elsewhere" in mode else head(fields["sha"])}]
+elif what == "/commits": out = [{"sha": "0" * 40 if ("stranger" if fields["sha"] == "main" else "elsewhere") in mode else head(fields["sha"])}]
+elif what.endswith("/statuses") and method == "GET":
+    if "noread" in mode: fail(403, "Resource not accessible by integration")
+    out = [{"context": c, "state": s} for c, s in reversed(db["statuses"].get(what.split("/")[2], []))]
 elif what == "/pulls" and method == "GET":
     out = [shown(p) for p in db["pulls"] if p["state"] == fields["state"] and ("all" in mode or fields["head"] == p.get("from", "o/r").split("/")[0] + ":" + p["head"])]
 elif what == "/pulls":
@@ -60,7 +63,7 @@ export PATH=$SCRATCH/bin:$PATH
 # slice <name> <finish-line command> [begin's options...]: an approved slice with one change, and an empty GitHub.
 slice() {
   local dir=$SCRATCH/$1 line=$2; shift 2
-  export HUB=$dir.hub; mkdir "$HUB"; git init -q --bare "$HUB/origin.git"
+  export HUB=$dir.hub; mkdir "$HUB"; git init -q --bare -b main "$HUB/origin.git"
   git init -q -b main "$dir" && cd "$dir" || exit 1
   git config user.name t && git config user.email t@example.invalid
   git remote add origin https://github.com/o/r.git; git config push.negotiate false; git config "url.file://$HUB/origin.git.pushInsteadOf" https://github.com/o/r.git
@@ -109,13 +112,17 @@ P
   holds "and it holds one evidence" test "$(grep -cx '### Nen evidence' "$HUB/body")" -eq 1
   want 0 "again" "$NEN" draft; cp "$HUB/body" "$HUB/first"; body; holds "changes nothing" cmp "$HUB/first" "$HUB/body"
 
-  mode footer; want 0 "a proxy that adds a footer" "$NEN" draft; mode crlf; want 0 "other line endings" "$NEN" draft; want 0 "which are read again" "$NEN" draft
+  mode footer; for n in one two three; do want 0 "a proxy that adds a footer, time $n" "$NEN" draft; done; body; holds "leaves one" test "$(grep -c 'by a proxy' "$HUB/body")" -eq 1; has "and all of the evidence" "its last words"
+  mode crlf; want 0 "other line endings" "$NEN" draft; want 0 "which are read again" "$NEN" draft
   mode; want 0 "without them" "$NEN" draft; body; holds "leave one evidence" test "$(grep -cx '### Nen evidence' "$HUB/body")" -eq 1; has "and what the proxy said" "by a proxy"
   mode cut; want 2 "GitHub keeps less than was sent" "$NEN" draft
 
-  slice long true --reviewer fable:medium; "$NEN" ready >/dev/null 2>&1
+  slice long true --reviewer fable:medium --review-calls 2; "$NEN" ready >/dev/null 2>&1
   reads unsound "$(python3 -c 'import json; print(json.dumps([dict(severity="blocking", path="a", line=n, claim="x"*900, reproduction="r") for n in range(80)]))')"
   want 1 "a very long review" "$NEN" review; want 1 "is too long for GitHub" "$NEN" draft; body; has "which is said" "80 findings, 80 of them blocking"; hasnt "and not cut" xxxxx
+  has "the summary stays" '`short`'; has "and what is newly accepted" "newly accepted"
+  reads unsound "$(python3 -c 'import json; print(json.dumps([dict(severity="blocking", path="a", line=1, claim="x", reproduction="r")]))')" "$(head -c 66000 /dev/zero | tr '\0' z)"
+  want 1 "a review that is long elsewhere" "$NEN" review --again; want 1 "is too long too" "$NEN" draft; body; has "which is said as well" "1 findings, 1 of them blocking"; hasnt "and not cut either" zzzzz
   local before; before=$(pushed); echo x >> a.txt; commit; head -c 66000 /dev/zero | tr '\0' y > "$HUB/details"
   want 2 "a text of one's own that is too long" "$NEN" draft --details "$HUB/details"; holds "is refused before anything is pushed" test "$(pushed)" = "$before"
 }
@@ -144,7 +151,9 @@ red_answers() {
   slice red false; want 1 "ready is red" "$NEN" ready; want 1 "a red one is posted" "$NEN" draft; body; has "as red" "**red**"; has "with its command" '`false`: exit 1'; hasnt "nothing is green" "**green**"
   holds "its status is a failure" test "$(of "db['statuses']['$(git rev-parse HEAD)'][-1][1]")" = failure
   slice lucky 'test -n "${LUCKY:-}"'; "$NEN" ready >/dev/null 2>&1; LUCKY=1 "$NEN" ready >/dev/null 2>&1; want 0 "red, then green" "$NEN" draft; body; has "tells the red one" "was **red** before"
-  "$NEN" ready --again >/dev/null 2>&1; want 1 "green, then red" "$NEN" draft
+  "$NEN" ready --again >/dev/null 2>&1; mode nostatus; want 1 "green, then red" "$NEN" draft; says "a success that GitHub does not let go is named" 'an earlier `success` still stands'
+  mode nostatus noread; want 1 "or cannot be asked about" "$NEN" draft; says "which is said" "is not known"
+  mode; want 1 "or is replaced" "$NEN" draft; mode nostatus; want 1 "and then" "$NEN" draft; if grep -q "still stands" <<<"$out"; then fail "a failure is named as a success"; else pass; fi; mode
   slice changed true; echo 'prepare = "true"' > nen.toml; commit; "$NEN" ready >/dev/null 2>&1; want 2 "a prepare that nobody approved" "$NEN" draft; body; has "is said" "prepare changed"
   slice copied true; echo 'prepare = "true"' > nen.toml; commit; "$NEN" begin spec.md --slice S1 --draft-pr >/dev/null
   message=$(git log -1 --format=%B | sed 's/^Nen-Branch: .*/Nen-Branch: work-2/'); git commit -q --amend -m "$message"; git checkout -q -b work-2; want 0 "green on another branch" "$NEN" ready; git checkout -q work
@@ -195,6 +204,10 @@ refusals() {
   slice onmain true; mode default; want 2 "the main branch" "$NEN" draft; holds "is not pushed" test -z "$(pushed)"; holds "nor written to" test "$(writes)" -eq 0
   slice theirs true; git push -q origin main:work; git --git-dir "$HUB/origin.git" symbolic-ref HEAD refs/heads/work; want 2 "the main branch of where it is pushed, whatever GitHub shows" "$NEN" draft; holds "is not pushed either" test "$(pushed)" = "$(git rev-parse main)"
   slice elsewhere true; mode elsewhere; want 2 "GitHub shows another commit than the one pushed" "$NEN" draft; holds "gets no evidence" test "$(writes)" -eq 0
+  slice stranger true; mode stranger; want 2 "an origin that is not what GitHub shows under its name" "$NEN" draft; holds "gets nothing pushed" test -z "$(pushed)"
+  slice bare true; git --git-dir "$HUB/origin.git" update-ref -d refs/heads/main; want 2 "an origin without any branch" "$NEN" draft; says "it says so" "no main branch yet"; holds "does not get this one as its first" test -z "$(pushed)"
+  slice asking true; mkdir "$SCRATCH/asks"; printf '#!/bin/sh\n[ "$1" != ls-remote ] || echo "${GIT_TERMINAL_PROMPT-unset}" >> "$HUB/prompt"\nexec %s "$@"\n' "$(type -P git)" > "$SCRATCH/asks/git"; chmod +x "$SCRATCH/asks/git"
+  PATH="$SCRATCH/asks:$PATH" "$NEN" draft >/dev/null 2>&1; holds "git may not ask for a password before the push" test "$(sort -u "$HUB/prompt")" = 0
   slice down true; "$NEN" ready >/dev/null 2>&1; mode down; want 2 "GitHub takes nothing" "$NEN" draft; says "it says why" "Bad Gateway"
   mode nostatus; want 0 "no commit status" "$NEN" draft; says "is said" "no commit status"
   mode pending; want 0 "another status than was sent" "$NEN" draft; says "is said" "no commit status"

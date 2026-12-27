@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The size limits in latent/0001-nen.md. CODE rises by a slice's own allowance when that slice starts.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
-CODE=3600 SKILLS=24000
+CODE=4200 SKILLS=24000
 
 # Non-blank, non-comment lines under bin/ and lib/ of the tree named by $1. A comment is // in AgentScript, # elsewhere.
 code() { { find "$1/bin" "$1/lib" -type f ! -name "*.agent" -exec cat {} + | grep -vE "^[[:space:]]*(#|$)"; find "$1/bin" "$1/lib" -type f -name "*.agent" -exec cat {} + | grep -vE "^[[:space:]]*(//|$)"; } | wc -l | tr -d " "; }

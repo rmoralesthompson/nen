@@ -1,0 +1,84 @@
+// What cannot be seen from outside. evidence-test.sh runs this with `ags test`.
+import list;
+import nen.nen;
+import option;
+import sys;
+import test;
+
+@test
+fn aResultIsTiedToAllItDependsOn() -> Result<bool> {
+  const keys = [
+    nen.keyOf("ready", "x", "t", "b", ["c"], "p", "v", "m"),
+    nen.keyOf("check", "x", "t", "b", ["c"], "p", "v", "m"),
+    nen.keyOf("ready", "y", "t", "b", ["c"], "p", "v", "m"),
+    nen.keyOf("ready", "x", "u", "b", ["c"], "p", "v", "m"),
+    nen.keyOf("ready", "x", "t", "a", ["c"], "p", "v", "m"),
+    nen.keyOf("ready", "x", "t", "b", ["d"], "p", "v", "m"),
+    nen.keyOf("ready", "x", "t", "b", ["c", ""], "p", "v", "m"),
+    nen.keyOf("ready", "x", "t", "b", ["c"], "q", "v", "m"),
+    nen.keyOf("ready", "x", "t", "b", ["c"], "p", "w", "m"),
+    nen.keyOf("ready", "x", "t", "b", ["c"], "p", "v", "n")
+  ];
+  for i in list.seq(len(keys)) {
+    try test.equalInt(try list.indexOf(keys, keys[i]), i);
+  }
+  return test.equalStr(
+    nen.keyOf("ready", "x", "t", "b", ["c"], "p", "v", "m"),
+    keys[0]
+  );
+}
+
+// Two commands are never one command that holds both.
+@test
+fn listsThatReadAlikeDiffer() -> Result<bool> {
+  try test.isTrue(nen.packed(["a", "b"]) != nen.packed(["ab"]), "ab");
+  try test.isTrue(nen.packed(["a1:b"]) != nen.packed(["a", "b"]), "a1:b");
+  return test.isTrue(nen.packed([]) != nen.packed([""]), "nothing");
+}
+
+@test
+fn answersAreRanked() -> Result<bool> {
+  try test.equalStr(nen.worst([]), "could not verify");
+  try test.equalStr(nen.worst(["green", "green"]), "green");
+  try test.equalStr(nen.worst(["green", "could not verify"]), "could not verify");
+  try test.equalStr(nen.worst(["could not verify", "red", "green"]), "red");
+  try test.equalInt(nen.codeOf("green"), 0);
+  try test.equalInt(nen.codeOf("red"), 1);
+  return test.equalInt(nen.codeOf("anything else"), 2);
+}
+
+fn accepts(text: string, prepare: string, limit: int) -> Result<bool> {
+  const s = try nen.settings(text);
+  try test.equalStr(s.prepare, prepare);
+  return test.equalInt(s.limit, limit);
+}
+
+@test
+fn settingsAreRead() -> Result<bool> {
+  try accepts("", "", 600);
+  try accepts("# note\n\n  prepare = \"a # b\"  # note\nlimit='1h'", "a # b", 3600);
+  try accepts("prepare = \"say \\\"é\\\" \\\\\"", "say \"é\" \\", 600);
+  try accepts("prepare = 'a \\n'\nlimit = \"90s\"", "a \\n", 90);
+  return accepts("prepare = \"\"\nlimit=\"3600s\"#x", "", 3600);
+}
+
+@test
+fn settingsThatDoNotReadAreRefused() -> Result<bool> {
+  for text in ["prepare", "= \"x\"", "prepare =", "prepare = x", "prepare = \"x", "prepare = \"x\" y", "prepare = \"\"\"x\"\"\"", "prepare = 'x\"", "prepare = \"a\\nb\"", "prepare = \"x\\\"", "prepare = \"a\"\nprepare = \"a\"", "[prepare]", "\"prepare\" = \"x\"", "limit = 5", "limit = \"\"", "limit = \"m\"", "limit = \"0m\"", "limit = \"-1m\"", "limit = \"+1m\"", "limit = \"1.5m\"", "limit = \"1 m\"", "limit = \"10\"", "limit = \"3601s\"", "limit = \"61m\"", "limit = \"2h\"", "limit = \"99999999999999999999h\""] {
+    try test.isTrue(!nen.settings(text).ok, text);
+  }
+  return ok(true);
+}
+
+// NEN_T_REPO is a repository that evidence-test.sh made for this.
+fn given(path: string) -> Result<string> @declassify {
+  try test.isTrue(path != "", "NEN_T_REPO is not set");
+  return ok(path);
+}
+
+@test
+fn gitSayingNeitherYesNorNoIsNotANo() -> Result<bool> @effects(env, exec) {
+  const r = try nen.open(try given(option.unwrapOr(try sys.env("NEN_T_REPO"), "")));
+  try test.isTrue(try nen.holds(r, "HEAD"), "HEAD holds itself");
+  return test.isTrue(!nen.holds(r, "0000000000000000000000000000000000000000").ok, "it was an answer");
+}

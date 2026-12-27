@@ -1,0 +1,96 @@
+// nen.toml: `name = "text"` lines, comments and blank lines. Every line this accepts means the same in TOML, and
+// every other line is refused, never guessed at. An unknown name is refused too: a misspelt setting would
+// otherwise be silently ignored.
+import bytes;
+import fs;
+import list;
+import strings;
+
+struct Settings {
+  prepare: string;
+  limit: int;
+}
+
+fn load(folder: string) -> Result<Settings> @effects(fs) {
+  const path = folder + "/nen.toml";
+  if !try fs.exists(path) {
+    return settings("");
+  }
+  return settings(try fs.read(path));
+}
+
+fn settings(text: string) -> Result<Settings> {
+  let prepare = "";
+  let limit = "10m";
+  let seen = list.new<string>();
+  for line in strings.lines(text) {
+    const row = strings.trim(line);
+    if row != "" && !strings.hasPrefix(row, "#") {
+      const at = strings.indexOf(row, "=");
+      const name = strings.trim(strings.substring(row, 0, at));
+      try refuse(at < 1, "nen.toml cannot be read: " + row);
+      try refuse(name != "prepare" && name != "limit", "nen.toml has a setting nen does not know: " + name);
+      const twice = list.contains(list.items(seen), name);
+      try refuse(twice, "nen.toml sets " + name + " twice");
+      list.push(seen, name);
+      const value = quoted(strings.trim(strings.substring(row, at + 1, len(row))));
+      try refuse(!value.ok, "nen.toml: " + name + " " + str(value.error));
+      if name == "prepare" {
+        prepare = value.value;
+      } else {
+        limit = value.value;
+      }
+    }
+  }
+  return ok(Settings(prepare: prepare, limit: try seconds(limit)));
+}
+
+// One TOML string on one line, "basic" or 'literal', and nothing after it but a comment.
+fn quoted(s: string) -> Result<string> {
+  const b = bytes.fromString(s);
+  const n = len(s);
+  try refuse(n < 2 || b[0] != 34 && b[0] != 39, "is one value in quotes");
+  let out = "";
+  let end = 0;
+  let escaped = false;
+  for i in list.range(1, n) {
+    if end == 0 {
+      const c = strings.substring(s, i, i + 1);
+      if escaped {
+        try refuse(c != "\"" && c != "\\", "uses \\" + c + ", which nen does not read: try '...'");
+        out = out + c;
+        escaped = false;
+      } else if b[i] == b[0] {
+        end = i;
+      } else if c == "\\" && b[0] == 34 {
+        escaped = true;
+      } else {
+        out = out + c;
+      }
+    }
+  }
+  const rest = strings.trim(strings.substring(s, end + 1, n));
+  try refuse(end == 0 || rest != "" && !strings.hasPrefix(rest, "#"), "is one value in quotes");
+  return ok(out);
+}
+
+fn seconds(limit: string) -> Result<int> {
+  const wrong = "nen.toml: limit is a duration such as \"90s\", \"10m\" or \"1h\"";
+  const digits = strings.substring(limit, 0, len(limit) - 1);
+  const odd = strings.split(digits, "")
+    |> list.filter((c: string) => !strings.contains("0123456789", c));
+  try refuse(digits == "" || len(digits) > 9 || len(odd) > 0, wrong);
+  const n = try strings.parseInt(digits);
+  const unit = strings.substring(limit, len(limit) - 1, len(limit));
+  const each = if_(unit == "s", 1, if_(unit == "m", 60, if_(unit == "h", 3600, 0)));
+  try refuse(n * each == 0, wrong);
+  try refuse(n * each > 3600, "nen.toml: limit is at most 1h, the longest the runtime waits for a command");
+  return ok(n * each);
+}
+
+fn if_<T>(yes: bool, a: T, b: T) -> T {
+  if yes {
+    return a;
+  }
+  return b;
+}

@@ -10,11 +10,16 @@ next. The design is [latent/0001-nen.md](latent/0001-nen.md).
 
 ## Install
 
-Needs Python 3.11, git and bash, on Linux or macOS. From a clone, with `~/.local/bin` on your `PATH`:
+Needs git and bash, and to build it the [AgentScript](https://github.com/rmoralesthompson/agent-script) compiler, `ags`, with the Go
+toolchain that `ags` uses. No released compiler has what Nen needs yet: build `ags` from AgentScript's main branch. Tried on Linux
+only; on macOS nobody has run it. From a clone, with `ags` and `~/.local/bin` on your `PATH`:
 
 ```sh
 ln -s "$PWD/bin/nen" ~/.local/bin/nen && nen doctor
 ```
+
+`bin/nen` builds Nen into `.build/` the first time, and again when its source or the compiler is newer than that build. `NEN_AGS` names
+another compiler.
 
 ## Use
 
@@ -46,6 +51,8 @@ nen ready                                 # run it in a fresh checkout of the la
 | 2 | could not verify: a time limit, a missing program, a failed `prepare`, an unknown base, a changed finish line |
 | 64 | wrong usage |
 
+Any other status is no answer: 141, for example, when the program reading Nen's output has gone.
+
 `ready` is the one that counts. A file you forgot to commit passes `check` and fails `ready`.
 
 - **The approval is a commit.** Editing the finish line or `prepare` afterwards cannot make a branch green. Approving again can, and
@@ -54,15 +61,19 @@ nen ready                                 # run it in a fresh checkout of the la
   the result says so.
 - **Commands** run in `bash` with `-euo pipefail`, one after another, and get `NEN_BRANCH` and `NEN_BASE`. They also inherit your
   environment: a variable that skips slow tests skips them here too.
-- **A stopped run cleans up after itself.** One killed outright cannot: its command may run on, and the next `nen ready` clears its checkout.
+- **A stopped run cleans up after itself**, and a second Ctrl-C does not interrupt that. A stopped command has 5 seconds to end. After
+  `kill -9` the command is ended too, and the next `nen ready` clears the checkout.
+- **What a command leaves in the background ends with it.** A server that one line starts is gone in the next.
 - **Submodules** are not in a fresh checkout. Fetch them in `prepare`.
 
 An optional `nen.toml` at the root:
 
 ```toml
 prepare = "make bootstrap"   # run first in the fresh checkout; part of what you approve
-limit = "10m"                # for each command
+limit = "10m"                # for each command: s, m or h, up to 1h
 ```
+
+Nen reads only this much TOML: one `name = "text"` or `name = 'text'` to a line, and comments. It refuses the rest instead of guessing.
 
 What Nen cannot tell you is whether the finish line was worth approving, or whether its tests test anything. That is for you and a reviewer.
 
@@ -72,4 +83,4 @@ What Nen cannot tell you is whether the finish line was worth approving, or whet
 bash test/run.sh
 ```
 
-Runs every test script, in about a minute. `size-test` holds the code to the limits in the design.
+Runs every test script, in under a minute. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.

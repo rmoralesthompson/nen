@@ -30,6 +30,23 @@ done_testing() {
   exit
 }
 
+# together <section function...>: runs them at once, each with its own scratch and TMPDIR, and adds up their checks.
+together() {
+  local s c f all=$SCRATCH
+  for s in "$@"; do
+    mkdir -p "$all/$s/tmp" || exit 1
+    (
+      SCRATCH=$all/$s; export TMPDIR=$SCRATCH/tmp; checks=0 failures=0
+      cd "$SCRATCH" && "$s"; echo "$checks $failures" > "$all/$s.count"
+    ) > "$all/$s.out" 2>&1 &
+  done
+  wait
+  for s in "$@"; do
+    echo "  ${s//_/ }"; cat "$all/$s.out"
+    if read -r c f < "$all/$s.count" && [ "$c" -gt 0 ]; then checks=$((checks + c)); failures=$((failures + f)); else fail "$s did not finish"; fi
+  done
+}
+
 # repo <name> <finish-line command...>: a repository on branch `work`, one commit past main, spec approved.
 repo() {
   local dir=$SCRATCH/$1; shift

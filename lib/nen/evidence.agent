@@ -1,0 +1,141 @@
+// Running a finish line, and the records of what came of it.
+import bytes;
+import digest;
+import fs;
+import io;
+import json;
+import list;
+import process;
+import strings;
+import time;
+
+struct Outcome {
+  command: string;
+  answer: string;
+  why: string;
+  seconds: int;
+}
+
+struct Earlier {
+  answer: string;
+  at: string;
+}
+
+struct Record {
+  key: string;
+  operation: string;
+  slice: string;
+  answer: string;
+  at: string;
+  commit: string;
+  tree: string;
+  base: string;
+  commands: []string;
+  prepare: string;
+  nen: string;
+  results: []Outcome;
+  notes: []string;
+  before: []Earlier;
+}
+
+fn codeOf(answer: string) -> int {
+  return if_(answer == "green", 0, if_(answer == "red", 1, 2));
+}
+
+// Red outranks "could not verify", which outranks green. Nothing at all is not green.
+fn worst(answers: []string) -> string {
+  const passed = list.filter(answers, (a: string) => a == "green");
+  const all = len(answers) > 0 && len(passed) == len(answers);
+  return if_(
+    list.contains(answers, "red"),
+    "red",
+    if_(all, "green", "could not verify")
+  );
+}
+
+// The version, and a digest of the code itself: a changed nen does not vouch for an older one's results.
+fn version(home: string) -> Result<string> @effects(fs) {
+  let parts = [digest.sha256hex(try fs.readBytes(home + "/bin/nen"))];
+  for folder in [home + "/lib", home + "/lib/nen"] {
+    for name in try fs.list(folder) {
+      if (try fs.stat(folder + "/" + name)).isRegular {
+        const body = try fs.readBytes(folder + "/" + name);
+        parts = list.concat(parts, [name, digest.sha256hex(body)]);
+      }
+    }
+  }
+  return ok(strings.trim(try fs.read(home + "/VERSION")) + "+" + strings.substring(packed(parts), 0, 12));
+}
+
+fn machine() -> Result<string> @effects(env, exec) {
+  return ok(chomp((try call(program("/", ["uname", "-sm"]), "uname")).out));
+}
+
+// All that a result is tied to.
+fn keyOf(operation: string, commit: string, tree: string, base: string, commands: []string, prepare: string, nen: string, host: string) -> string {
+  return packed([operation, commit, tree, base, packed(commands), prepare, nen, host]);
+}
+
+struct Kept {
+  found: bool;
+  record: Record;
+}
+
+fn recall(r: Repo, key: string) -> Kept @effects(fs) {
+  const text = fs.read(r.state + "/evidence/" + key + ".json");
+  const old = json.decode<Record>(if_(text.ok, text.value, ""));
+  return Kept(found: old.ok && old.value.key == key, record: old.value);
+}
+
+fn keep(r: Repo, record: Record) -> Result<int> @effects(fs) {
+  const folder = r.state + "/evidence";
+  try fs.mkdirAll(folder);
+  return fs.write(folder + "/" + record.key + ".json", json.encode(record) + "\n");
+}
+
+fn duration_(n: int) -> duration {
+  return list.reduce(list.seq(n), 0s, (d: duration, i: int) => d + 1s);
+}
+
+// What one line's end means. A result that something cut short is never a red.
+fn judged(o: process.Output, limit: int) -> (string, string) {
+  const code = o.exitCode;
+  if o.termination == "deadline" {
+    return ("could not verify", "it passed its limit of " + str(limit) + " s");
+  }
+  if o.termination != "exited" {
+    return ("could not verify", "something stopped it: " + o.termination + " " + o.signal);
+  }
+  if code == 126 || code == 127 {
+    return ("could not verify", "exit " + str(code) + ": a program is missing or cannot be run");
+  }
+  if code == 130 || code == 137 || code == 143 {
+    return ("could not verify", "exit " + str(code) + ": something stopped it");
+  }
+  if code != 0 {
+    return ("red", "exit " + str(code));
+  }
+  if !process.completed(o) {
+    return ("could not verify", "it passed, but something it started would not end");
+  }
+  return ("green", "passed");
+}
+
+// Runs one line. Its output goes to standard error, so standard output stays nen's own. Whatever it leaves in the
+// background ends with it. An error means that nen itself was asked to stop.
+fn runLine(line: string, folder: string, now: Approval, limit: int) -> Result<Outcome> @effects(env, exec, time) {
+  io.eprintln("▸ " + line);
+  const started = try time.now();
+  const c = program(folder, ["bash", "-euo", "pipefail", "-c", line])
+    |> process.withEnv("NEN_BRANCH", now.branch)
+    |> process.withEnv("NEN_BASE", now.base)
+    |> process.withLiveOutput()
+    |> process.withGrace(5s)
+    |> process.within(duration_(limit));
+  const ran = process.runInheriting(c, routing());
+  const took = try time.now() - started;
+  try refuse(!ran.ok, "bash did not start: " + str(ran.error));
+  try refuse(ran.value.termination == "cancelled", "stopped");
+  const [answer, why] = judged(ran.value, limit);
+  return ok(Outcome(command: line, answer: answer, why: why, seconds: took));
+}

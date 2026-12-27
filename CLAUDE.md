@@ -5,6 +5,9 @@
 - Every guard has a test that was seen to fail without it.
 - Small is a feature. `test/size-test.sh` holds the limits; cut before raising one.
 - Tests check behaviour and structure, never wording.
-- Python 3.11 standard library only. No network in tests.
+- AgentScript for everything but `bin/nen`, which finds or builds the program, and the tests. No packages from elsewhere. No network in tests.
+- `ags fmt -w` formats a file. The language: `docs/spec.md` and `docs/stdlib.md` in the agent-script repository.
+- Build for Go, not native: there a failed write to standard output exits 1, which would read as red.
+- A top-level `const` in `lib/nen/` checks but does not build (seen with agent-script `20860af`). Use a literal or a function.
 - This repository is public: nothing about private repositories, people or machines goes in it.
 - A person merges.

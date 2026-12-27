@@ -1,17 +1,30 @@
-#!/usr/bin/env python3
-# Finds lib/ beside this file, through links. Any failure before main() is "could not verify" (2):
-# Python's own exit code for a crash is 1, which would read as red.
-import os
-import sys
+#!/usr/bin/env bash
+# Starts nen, and builds it first when its source is newer than the last build. Needs `ags` only for that.
+# A failure here is "could not verify" (2): a 1 would read as red.
+fail() { echo "nen: could not start: $1" >&2; exit 2; }
+self=${BASH_SOURCE[0]}
+while [ -L "$self" ]; do
+  link=$(readlink "$self") || fail "cannot follow the link $self"
+  case $link in /*) self=$link ;; *) self=${self%/*}/$link ;; esac
+done
+[[ $self == */* ]] || self=./$self
+home=$(cd -P -- "${self%/*}/.." && pwd) || fail "cannot find its own folder"
+built=$home/.build/nen
+ags=${NEN_AGS:-$(type -P ags)}
 
-if sys.version_info < (3, 11):
-    sys.stderr.write("nen: needs Python 3.11 or later, this is %d.%d\n" % sys.version_info[:2])
-    sys.exit(2)
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
-try:
-    from nen.cli import main
-except Exception as error:
-    sys.stderr.write("nen: could not start: %s\n" % error)
-    sys.exit(2)
-sys.exit(main())
+stale() {
+  local file
+  [ -x "$built" ] || return 0
+  for file in "$home"/lib "$home"/lib/* "$home"/lib/nen/* "$ags"; do [ "$file" -nt "$built" ] && return 0; done
+  return 1
+}
+if stale; then
+  [ -n "$ags" ] || fail "it has to be built, and the AgentScript compiler, ags, is not on PATH"
+  mkdir -p "$home/.build" || fail "cannot write $home/.build"
+  said=$("$ags" build --target=go -o "$built.$$" "$home/lib/main.agent" 2>&1) || { echo "$said" >&2; fail "its source does not build"; }
+  mv -f "$built.$$" "$built" || fail "cannot write $built"
+fi
+# These would make the runtime record or replay this run, and it answers 0 or 1 of its own then.
+unset AGS_RECORD AGS_REPLAY AGS_FORK AGS_WITH AGS_RESUME AGS_ALLOW_LIVE AGS_DRYRUN "${!AGS_PROCESS_@}"
+exec "$built" "$home" "$@"
+fail "$built does not run"

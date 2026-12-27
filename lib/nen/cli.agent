@@ -1,0 +1,93 @@
+// The command line. Whatever does not read as one is wrong usage, 64.
+import io;
+import list;
+import strings;
+
+struct Verb {
+  name: string;
+  about: string;
+  usage: string;
+}
+
+fn verbs() -> []Verb {
+  return [
+    Verb(name: "begin", about: "approve a spec's finish line for this branch, as a commit", usage: " <spec> [--slice S1] [--base COMMIT] [--reviewer MODEL:EFFORT]... [--review-calls N] [--draft-pr]"),
+    Verb(name: "check", about: "run the approved finish line on the work in progress", usage: " [--json] [--again]"),
+    Verb(name: "ready", about: "run it in a fresh checkout of the last commit, and file the result", usage: " [--json] [--again]"),
+    Verb(name: "doctor", about: "say what this machine has and lacks", usage: ""),
+    Verb(name: "commands", about: "list these commands", usage: "")
+  ];
+}
+
+fn help(only: string) -> string {
+  const some = list.filter(verbs(), (v: Verb) => only == "" || v.name == only);
+  const rows = list.map(some, (v: Verb) => "nen " + v.name + v.usage + "\n    " + v.about);
+  return list.join(
+    list.concat(
+      rows,
+      ["Exit codes: 0 green, 1 red, 2 could not verify, 64 wrong usage."]
+    ),
+    "\n"
+  );
+}
+
+// What the arguments ask for. An error is wrong usage; `help` and `commands` need nothing more than their text.
+fn parsed(args: []string, home: string, cwd: string, scratch: string) -> Result<Job> {
+  const action = if_(len(args) > 0, list.join(list.take(args, 1), ""), "");
+  const known = list.filter(verbs(), (v: Verb) => v.name == action);
+  if action == "--help" || action == "-h" {
+    return ok(blank("help", home, cwd, scratch));
+  }
+  try refuse(action == "", "name a command");
+  try refuse(len(known) == 0, "there is no command " + action);
+  let job = blank(action, home, cwd, scratch);
+  let wish = job.wish;
+  let waiting = "";
+  for raw in list.drop(args, 1) {
+    let word = raw;
+    let given = waiting != "";
+    if !given && strings.hasPrefix(raw, "--") && strings.contains(raw, "=") {
+      waiting = strings.substring(raw, 0, strings.indexOf(raw, "="));
+      word = strings.substring(raw, len(waiting) + 1, len(raw));
+      given = true;
+    }
+    if given {
+      const n = strings.parseInt(word);
+      if waiting == "--slice" {
+        wish.slice = word;
+      } else if waiting == "--base" {
+        wish.base = word;
+      } else if waiting == "--reviewer" {
+        wish.reviewers = list.concat(wish.reviewers, [word]);
+      } else if waiting == "--review-calls" && n.ok && n.value >= 0 {
+        wish.calls = n.value;
+      } else {
+        return err(waiting + " does not take " + word);
+      }
+      waiting = "";
+    } else if word == "--help" || word == "-h" {
+      return ok(blank("help " + action, home, cwd, scratch));
+    } else if action == "begin" && list.contains(["--slice", "--base", "--reviewer", "--review-calls"], word) {
+      waiting = word;
+    } else if action == "begin" && word == "--draft-pr" {
+      wish.draft = true;
+    } else if action == "begin" && !strings.hasPrefix(word, "-") && wish.spec == "" {
+      wish.spec = word;
+    } else if (action == "check" || action == "ready") && word == "--json" {
+      job.json = true;
+    } else if (action == "check" || action == "ready") && word == "--again" {
+      job.again = true;
+    } else {
+      return err(action + " does not take " + word);
+    }
+  }
+  try refuse(waiting != "", waiting + " needs a value");
+  try refuse(action == "begin" && wish.spec == "", "begin needs a spec");
+  job.wish = wish;
+  return ok(job);
+}
+
+fn blank(action: string, home: string, cwd: string, scratch: string) -> Job {
+  const wish = Wish(spec: "", slice: "", base: "", reviewers: [], calls: 0, draft: false);
+  return Job(action: action, home: home, cwd: cwd, scratch: scratch, json: false, again: false, wish: wish);
+}

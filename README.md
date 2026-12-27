@@ -5,7 +5,7 @@ A vow, a check, one draft PR.
 A coding agent says the work is done. Nen asks for more than its word: you approve a finish line made of commands that can
 fail, and Nen runs it in a fresh checkout of the exact commit. In *Hunter × Hunter*, a stricter vow gives more power.
 
-**State:** the first of five parts is here, the evidence. Specs and handoffs, review, the draft PR and the Claude Code plugin come
+**State:** two of five parts are here: the evidence, and specs and handoffs. Review, the draft PR and the Claude Code plugin come
 next. The design is [latent/0001-nen.md](latent/0001-nen.md).
 
 ## Install
@@ -23,7 +23,8 @@ another compiler.
 
 ## Use
 
-Write a spec with a finish line, one command per line, and commit it:
+`nen spec new "A short title"` starts a spec under the next free number and prints its path. Give it a finish line, one command per line, and
+commit it:
 
 ````markdown
 ## Done is
@@ -68,11 +69,36 @@ Any other status is no answer: 141, for example, when the program reading Nen's 
   goes for what a git hook starts when `begin` commits.
 - **Submodules** are not in a fresh checkout. Fetch them in `prepare`.
 
+### Specs
+
+A number is taken as soon as the file exists, in any worktree or branch of the clone. `spec new` fetches first, to see what others
+pushed. Two clones that take a number before either pushes can still take the same one.
+
+### Handoffs
+
+For work that a fresh session should go on with. They are private notes in `handoff/`, so Nen writes them only where git ignores that folder.
+
+```sh
+nen handoff create --title "The parser" --details - < notes.md   # for the branch you are on, or --branch
+nen handoff update --next "fix the last test"                    # writes a new file; the old one stays as it is
+nen handoff current                                              # read it
+nen handoff kickoff                                              # what to paste into a session elsewhere
+nen handoff update --done                                        # nothing more to resume
+```
+
+Without a file name they use the one that `nen handoff resolve` prints: the one open handoff for this branch. If there is none, or more than one could be meant,
+the answer is 2 and says which. A handoff is at most 16,384 bytes, so that a kickoff can carry all of it. Paths are from the top of the repository.
+
+An older kind of handoff, one file with a `## Revision:` history, reads back exactly, and Nen can go on from it. It never changes that file.
+
+### Settings
+
 An optional `nen.toml` at the root:
 
 ```toml
 prepare = "make bootstrap"   # run first in the fresh checkout; part of what you approve
 limit = "10m"                # for each command: s, m or h, up to 1h
+specs = "latent"             # folders with numbered specs, with spaces between; new ones go to the first
 ```
 
 Nen reads only this much TOML: one `name = "text"` or `name = 'text'` to a line, and comments. It refuses the rest instead of guessing.

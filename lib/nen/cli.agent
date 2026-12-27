@@ -3,85 +3,190 @@ import io;
 import list;
 import strings;
 
+// `takes` are the options with a value, and "" is a word without one. `needs` are those it cannot do without.
 struct Verb {
   name: string;
   about: string;
   usage: string;
+  takes: []string;
+  flags: []string;
+  needs: []string;
+}
+
+struct Given {
+  name: string;
+  text: string;
 }
 
 fn verbs() -> []Verb {
+  const file = " [handoff/FILE]";
+  const text = " [--next TEXT] [--branch NAME]";
   return [
-    Verb(name: "begin", about: "approve a spec's finish line for this branch, as a commit", usage: " <spec> [--slice S1] [--base COMMIT] [--reviewer MODEL:EFFORT]... [--review-calls N] [--draft-pr]"),
-    Verb(name: "check", about: "run the approved finish line on the work in progress", usage: " [--json] [--again]"),
-    Verb(name: "ready", about: "run it in a fresh checkout of the last commit, and file the result", usage: " [--json] [--again]"),
-    Verb(name: "doctor", about: "say what this machine has and lacks", usage: ""),
-    Verb(name: "commands", about: "list these commands", usage: "")
+    Verb(
+      name: "begin",
+      about: "approve a spec's finish line for this branch, as a commit",
+      usage: " <spec> [--slice S1] [--base COMMIT] [--reviewer MODEL:EFFORT]... [--review-calls N] [--draft-pr]",
+      takes: ["", "--slice", "--base", "--reviewer", "--review-calls"],
+      flags: ["--draft-pr"],
+      needs: [""]
+    ),
+    Verb(
+      name: "check",
+      about: "run the approved finish line on the work in progress",
+      usage: " [--json] [--again]",
+      takes: [],
+      flags: ["--json", "--again"],
+      needs: []
+    ),
+    Verb(
+      name: "ready",
+      about: "run it in a fresh checkout of the last commit, and file the result",
+      usage: " [--json] [--again]",
+      takes: [],
+      flags: ["--json", "--again"],
+      needs: []
+    ),
+    Verb(
+      name: "spec new",
+      about: "start a spec under the next free number, and print its path",
+      usage: " <title>",
+      takes: [""],
+      flags: [],
+      needs: [""]
+    ),
+    Verb(
+      name: "handoff create",
+      about: "write down where the work stands, for a fresh session (- reads standard input)",
+      usage: " --title TEXT --details FILE|-" + text,
+      takes: ["--title", "--details", "--next", "--branch"],
+      flags: [],
+      needs: ["--title", "--details"]
+    ),
+    Verb(
+      name: "handoff update",
+      about: "write its next version as a new file, or its last with --done",
+      usage: file + " [--details FILE|-]" + text + " [--done]",
+      takes: ["", "--details", "--next", "--branch"],
+      flags: ["--done"],
+      needs: []
+    ),
+    Verb(
+      name: "handoff current",
+      about: "print a handoff as it stands",
+      usage: file,
+      takes: [""],
+      flags: [],
+      needs: []
+    ),
+    Verb(
+      name: "handoff kickoff",
+      about: "print what to paste into a fresh session",
+      usage: file,
+      takes: [""],
+      flags: [],
+      needs: []
+    ),
+    Verb(
+      name: "handoff resolve",
+      about: "print the path of this branch's open handoff, which the others use when none is named",
+      usage: "",
+      takes: [],
+      flags: [],
+      needs: []
+    ),
+    Verb(
+      name: "doctor",
+      about: "say what this machine has and lacks",
+      usage: "",
+      takes: [],
+      flags: [],
+      needs: []
+    ),
+    Verb(
+      name: "commands",
+      about: "list these commands",
+      usage: "",
+      takes: [],
+      flags: [],
+      needs: []
+    )
   ];
 }
 
 fn help(only: string) -> string {
-  const some = list.filter(verbs(), (v: Verb) => only == "" || v.name == only);
+  const some = list.filter(
+    verbs(),
+    (v: Verb) => only == "" || strings.hasPrefix(v.name + " ", only + " ")
+  );
   const rows = list.map(some, (v: Verb) => "nen " + v.name + v.usage + "\n    " + v.about);
   return list.join(rows, "\n") + "\nExit codes: 0 green, 1 red, 2 could not verify, 64 wrong usage.";
 }
 
 // What the arguments ask for. An error is wrong usage; `help` and `commands` need nothing more than their text.
 fn parsed(args: []string, home: string) -> Result<Job> {
-  const action = if_(len(args) > 0, list.join(list.take(args, 1), ""), "");
-  const known = list.filter(verbs(), (v: Verb) => v.name == action);
-  if action == "--help" || action == "-h" {
+  const one = list.join(list.take(args, 1), "");
+  const two = list.join(list.take(args, 2), " ");
+  if one == "--help" || one == "-h" {
     return ok(blank("help", home));
   }
-  try refuse(action == "", "name a command");
-  try refuse(len(known) == 0, "there is no command " + action);
+  try refuse(one == "", "name a command");
+  const paired = len(list.filter(verbs(), (v: Verb) => v.name == two)) > 0;
+  const action = if_(paired, two, one);
+  const known = list.filter(verbs(), (v: Verb) => v.name == action);
+  const group = len(list.filter(verbs(), (v: Verb) => strings.hasPrefix(v.name, one + " "))) > 0;
+  if group && (two == one + " --help" || two == one + " -h") {
+    return ok(blank("help " + one, home));
+  }
+  try refuse(len(known) == 0, "there is no command " + two);
+  const verb_ = known[0];
   let job = blank(action, home);
-  let wish = job.wish;
   let waiting = "";
-  for raw in list.drop(args, 1) {
-    let word = raw;
-    let given = waiting != "";
-    if !given && action == "begin" && strings.hasPrefix(raw, "--") && strings.contains(raw, "=") {
-      waiting = strings.substring(raw, 0, strings.indexOf(raw, "="));
-      word = strings.substring(raw, len(waiting) + 1, len(raw));
-      given = true;
-    }
-    if given {
-      const n = strings.parseInt(word);
-      if waiting == "--slice" {
-        wish.slice = word;
-      } else if waiting == "--base" {
-        wish.base = word;
-      } else if waiting == "--reviewer" {
-        wish.reviewers = list.concat(wish.reviewers, [word]);
-      } else if waiting == "--review-calls" && n.ok && n.value >= 0 {
-        wish.calls = n.value;
-      } else {
-        return err(waiting + " does not take " + word);
-      }
+  for word in list.drop(args, if_(paired, 2, 1)) {
+    const at = strings.indexOf(word, "=");
+    const name = strings.substring(word, 0, at);
+    if waiting != "" {
+      job.given = list.concat(job.given, [Given(name: waiting, text: word)]);
       waiting = "";
+    } else if at > 0 && strings.hasPrefix(word, "--") && list.contains(verb_.takes, name) {
+      job.given = list.concat(
+        job.given,
+        [Given(name: name, text: strings.substring(word, at + 1, len(word)))]
+      );
     } else if word == "--help" || word == "-h" {
       return ok(blank("help " + action, home));
-    } else if action == "begin" && list.contains(["--slice", "--base", "--reviewer", "--review-calls"], word) {
+    } else if word != "" && list.contains(verb_.takes, word) {
       waiting = word;
-    } else if action == "begin" && word == "--draft-pr" {
-      wish.draft = true;
-    } else if action == "begin" && !strings.hasPrefix(word, "-") && wish.spec == "" {
-      wish.spec = word;
-    } else if (action == "check" || action == "ready") && word == "--json" {
-      job.json = true;
-    } else if (action == "check" || action == "ready") && word == "--again" {
-      job.again = true;
+    } else if list.contains(verb_.flags, word) {
+      job.given = list.concat(job.given, [Given(name: word, text: "yes")]);
+    } else if !strings.hasPrefix(word, "-") && list.contains(verb_.takes, "") && !has(job, "") {
+      job.given = list.concat(job.given, [Given(name: "", text: word)]);
     } else {
       return err(action + " does not take " + word);
     }
   }
   try refuse(waiting != "", waiting + " needs a value");
-  try refuse(action == "begin" && wish.spec == "", "begin needs a spec");
-  job.wish = wish;
+  for name in verb_.needs {
+    try refuse(option_(job, name) == "", action + " needs " + if_(name == "", "one more word:" + verb_.usage, name));
+  }
+  const calls = strings.parseInt(option_(job, "--review-calls"));
+  try refuse(has(job, "--review-calls") && (!calls.ok || calls.value < 0), "--review-calls takes a number");
   return ok(job);
 }
 
+fn all(job: Job, name: string) -> []string {
+  return list.filter(job.given, (g: Given) => g.name == name)
+    |> list.map((g: Given) => g.text);
+}
+
+fn has(job: Job, name: string) -> bool {
+  return len(all(job, name)) > 0;
+}
+
+// The value of an option, or "". The last one counts.
+fn option_(job: Job, name: string) -> string {
+  return list.reduce(all(job, name), "", (before: string, text: string) => text);
+}
+
 fn blank(action: string, home: string) -> Job {
-  const wish = Wish(spec: "", slice: "", base: "", reviewers: [], calls: 0, draft: false);
-  return Job(action: action, home: home, cwd: "", scratch: "", json: false, again: false, wish: wish);
+  return Job(action: action, home: home, cwd: "", scratch: "", details: "", given: []);
 }

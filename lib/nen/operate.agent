@@ -12,9 +12,8 @@ struct Job {
   home: string;
   cwd: string;
   scratch: string;
-  json: bool;
-  again: bool;
-  wish: Wish;
+  details: string;
+  given: []Given;
 }
 
 fn indented(lines: []string, before: string) -> []string {
@@ -97,7 +96,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
   const nen = try version(job.home);
   const key = keyOf(job.action, commit, tree, now.base, now.commands, config.prepare, nen, try machine());
   const old = recall(r, key);
-  if old.found && old.record.answer == "green" && len(changes) == 0 && !job.again {
+  if old.found && old.record.answer == "green" && len(changes) == 0 && !has(job, "--again") {
     let same = old.record;
     const again = "already green for this tree since " + same.at + "; --again runs it again";
     same.notes = list.concat(notes, [again]);
@@ -152,7 +151,7 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
 }
 
 fn finish(job: Job, record: Record) -> Result<int> {
-  if job.json {
+  if has(job, "--json") {
     io.println(json.encode(record));
     return ok(codeOf(record.answer));
   }
@@ -170,7 +169,16 @@ fn finish(job: Job, record: Record) -> Result<int> {
 }
 
 fn begin(job: Job) -> Result<int> @effects(env, exec, fs, time) {
-  const made = try approve(try open(job.cwd), job.cwd, job.wish);
+  const calls = strings.parseInt(option_(job, "--review-calls"));
+  const wish = Wish(
+    spec: option_(job, ""),
+    slice: option_(job, "--slice"),
+    base: option_(job, "--base"),
+    reviewers: all(job, "--reviewer"),
+    calls: if_(calls.ok, calls.value, 0),
+    draft: has(job, "--draft-pr")
+  );
+  const made = try approve(try open(job.cwd), job.cwd, wish);
   io.println("approved " + nameOf(made.spec, made.slice) + " from " + strings.substring(made.base, 0, 12) + ", in commit " + strings.substring(made.commit, 0, 12));
   for line in made.commands {
     io.println("  " + line);
@@ -199,6 +207,12 @@ fn work(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   }
   if job.action == "doctor" {
     return doctor(job);
+  }
+  if job.action == "spec new" {
+    return newSpec(try open(job.cwd), option_(job, ""));
+  }
+  if strings.hasPrefix(job.action, "handoff ") {
+    return handOff(job, try open(job.cwd));
   }
   return operate(job);
 }
@@ -233,6 +247,11 @@ fn placed(asks: Job) -> Result<Job> @effects(env, fs, rng) {
   job.cwd = try fs.realpath(".");
   if job.action == "check" || job.action == "ready" {
     job.scratch = try scratchName();
+  }
+  // Read here, before anything catches a Ctrl-C, because a read cannot be stopped.
+  const from = option_(job, "--details");
+  if from != "" {
+    job.details = try fs.read(if_(from == "-", "/dev/stdin", from));
   }
   return ok(job);
 }

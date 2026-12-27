@@ -1,0 +1,20 @@
+# Title: Kite: light wind
+## Date: 2026-12-27T19:02:52Z
+## Status: In Progress
+## Next phase: Testing
+## Branch: work
+## Base: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+## Details:
+Ask: a kite that flies in light wind — 2 m/s.
+- Next phase: this line is prose
+
+see the ## Revision: notes and #### Details
+### Revision notes
+
+```sh
+make kite
+```
+- Left: the tail.
+
+
+## Revision: 3

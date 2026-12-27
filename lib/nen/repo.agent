@@ -4,6 +4,7 @@ import fs;
 import list;
 import process;
 import strings;
+import time;
 
 struct Done {
   code: int;
@@ -118,8 +119,27 @@ fn commitOf(r: Repo, name: string) -> Result<string> @effects(env, exec) {
 
 fn branchOf(r: Repo) -> Result<string> @effects(env, exec) {
   const found = try ask(r.root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  try refuse(found.code != 0, "HEAD is detached, so there is no branch whose approval could be read");
+  try refuse(found.code != 0, "HEAD is detached, so there is no branch to go by");
   return ok(chomp(found.out));
+}
+
+// The folders of every worktree of this clone, this one included.
+fn worktrees(r: Repo) -> Result<[]string> @effects(env, exec) {
+  const listed = try git(r.root, ["worktree", "list", "--porcelain", "-z"]);
+  return ok(list.filter(strings.split(listed, octet(0)), (line: string) => strings.hasPrefix(line, "worktree ")) |> list.map((line: string) => strings.trimPrefix(line, "worktree ")));
+}
+
+// Waits for the lock that every worktree of this clone shares. It is held until nen ends, however that happens.
+fn locked(r: Repo, tries: int) -> Result<int> @effects(fs) {
+  try fs.mkdirAll(r.state);
+  const root = try fs.root(r.state);
+  if try fs.holdAt(root, "lock") {
+    return ok(0);
+  }
+  try fs.closeRoot(root);
+  try refuse(tries == 0, "another nen has held the lock in " + r.state + " for 10 s");
+  time.sleep(100ms);
+  return locked(r, tries - 1);
 }
 
 // Whether HEAD contains the commit. Git's 1 is "no"; anything else means it could not say.

@@ -1,0 +1,94 @@
+// A new spec under the next free number. The file itself is what reserves it.
+import bytes;
+import fs;
+import io;
+import list;
+import process;
+import strings;
+
+// One line that shows what it says.
+fn oneLine(text: string, what: string) -> Result<string> {
+  try visible(text, what);
+  const line = strings.trim(text);
+  try refuse(line == "" || strings.contains(line, "\n"), what + " is one line of text");
+  return ok(line);
+}
+
+// A title as part of a file name. One without any letter or digit from a to z gives `other`.
+fn slug(title: string, other: string) -> string {
+  const plain = strings.split(strings.toLower(title), "")
+    |> list.map((c: string) => if_(strings.contains("abcdefghijklmnopqrstuvwxyz0123456789", c), c, " "));
+  const words = strings.fields(strings.substring(list.join(strings.fields(list.join(plain, "")), " "), 0, 60));
+  return if_(len(words) == 0, other, list.join(words, "-"));
+}
+
+fn digits(s: string) -> bool {
+  return s != "" && len(list.filter(strings.split(s, ""), (c: string) => !strings.contains("0123456789", c))) == 0;
+}
+
+// The number a name claims, `0012-` and anything after it, or 0.
+fn numberOf(name: string) -> int {
+  const first = strings.substring(name, 0, 4);
+  const claims = digits(first) && strings.substring(name, 4, 5) == "-";
+  return if_(claims, strings.parseInt(first).value, 0);
+}
+
+// Every name that may claim a number: what lies in the folders of every worktree, committed or not, and in those of
+// every branch, local or fetched. A folder or a branch that cannot be read is an error, never an empty one.
+fn claimed(r: Repo, folders: []string) -> Result<[]string> @effects(env, exec, fs) {
+  let found: []string = [];
+  for tree in list.concat([r.root], try worktrees(r)) {
+    if !try fs.exists(tree) {
+      io.eprintln("nen: the worktree " + tree + " is out of reach, so a number taken there and not committed is not seen");
+    }
+    for folder in folders {
+      if try fs.exists(tree + "/" + folder) {
+        found = list.concat(found, try fs.list(tree + "/" + folder));
+      }
+    }
+  }
+  const each = "git for-each-ref --format='%(objectname)' refs/heads refs/remotes | sort -u | while read -r c; do git ls-tree --name-only \"$c\" \"$@\" || exit 1; done | sed -n 's|^.*/\\([0-9]\\{4\\}-\\).*|\\1|p' | sort -u";
+  const inside = list.map(folders, (f: string) => f + "/");
+  const c = program(
+    r.root,
+    list.concat(["bash", "-o", "pipefail", "-c", each, "nen"], inside)
+  );
+  const listed = try need(try call(c, "bash"), "ls-tree");
+  return ok(list.concat(found, strings.lines(listed.out)));
+}
+
+// Fetches first, so that a number somebody pushed is seen. Without a network it goes on, and says so.
+fn refresh(r: Repo) -> Result<int> @effects(env, exec) {
+  if try git(r.root, ["remote"]) == "" {
+    return ok(0);
+  }
+  const c = program(r.root, ["git", "fetch", "--quiet", "--all"])
+    |> process.withEnv("GIT_TERMINAL_PROMPT", "0")
+    |> process.within(30s);
+  const o = process.runInheriting(c, routing());
+  if !o.ok || o.value.termination != "exited" || o.value.exitCode != 0 {
+    io.eprintln("nen: git fetch did not work, so a number pushed since the last one is not seen");
+  }
+  return ok(0);
+}
+
+fn newSpec(r: Repo, wanted: string) -> Result<int> @effects(env, exec, fs) {
+  const title = try oneLine(wanted, "the title");
+  const folders = (try load(r.root)).specs;
+  try refresh(r);
+  try locked(r, 100);
+  const taken = list.map(try claimed(r, folders), (name: string) => numberOf(name));
+  const next = 1 + list.reduce(taken, 0, (most: int, n: int) => if_(n > most, n, most));
+  try refuse(next > 9999, "the numbers of four digits are used up");
+  const number = strings.substring(str(10000 + next), 1, 5);
+  const name = number + "-" + slug(title, "spec") + ".md";
+  const text = "# " + number + " — " + title + "\n\n**Status** — draft\n\n## Why\n\n## Done is\n\nS1:\n\n```sh\n# one command per line, each of which can fail\n```\n\n## Slices\n\n1. [ ] **S1**\n";
+  // One folder at a time, because a link on the way could lead out of the repository.
+  let place = try fs.root(r.root);
+  for part in strings.split(folders[0], "/") {
+    place = try fs.openRootAt(place, part, true);
+  }
+  try refuse(!try fs.createExclusiveAt(place, name, bytes.fromString(text)), name + " is already there");
+  io.println(folders[0] + "/" + name);
+  return ok(0);
+}

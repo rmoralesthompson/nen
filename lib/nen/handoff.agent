@@ -1,0 +1,327 @@
+// Handoffs: files in handoff/ that say where the work stands. None is ever changed. An update is a new file that
+// names the one it follows, with the digest of what that one said. An older kind, with its revisions in the file, is read and never written.
+import bytes;
+import digest;
+import fs;
+import io;
+import list;
+import strings;
+import time;
+
+struct Handoff {
+  name: string;
+  title: string;
+  status: string;
+  branch: string;
+  base: string;
+  next: string;
+  follows: string;
+  details: string;
+  view: string;
+  id: string;
+}
+
+fn between(lines: []string, from: int, to: int) -> string {
+  return list.join(list.slice(lines, from, to), "\n");
+}
+
+// The `name: value` lines from `from` on that start with `mark`.
+fn rows(lines: []string, from: int, mark: string) -> []Given {
+  return list.drop(lines, from)
+    |> list.takeWhile((line: string) => strings.hasPrefix(line, mark) && strings.contains(line, ": "))
+    |> list.map((line: string) => Given(name: strings.substring(line, len(mark), strings.indexOf(line, ": ")), text: strings.substring(line, strings.indexOf(line, ": ") + 2, len(line))));
+}
+
+fn valueIn(some: []Given, name: string) -> string {
+  return list.reduce(some, "", (was: string, g: Given) => if_(g.name == name, g.text, was));
+}
+
+fn agree(a: []Given, b: []Given, known: []string) -> bool {
+  for name in known {
+    if valueIn(a, name) != valueIn(b, name) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Whether the names are some of the known ones, in that order, each once.
+fn ordered(some: []Given, known: []string) -> bool {
+  const got = list.map(some, (g: Given) => g.name);
+  return packed(got) == packed(list.filter(known, (k: string) => list.contains(got, k)));
+}
+
+fn handoffIn(name: string, text: string) -> Result<Handoff> {
+  const lines = strings.split(text, "\n");
+  const wrong = "handoff/" + name + " does not read as a handoff";
+  try refuse(len(lines) < 5 || lines[len(lines) - 1] != "", wrong);
+  const id = digest.sha256hex(bytes.fromString(text));
+  if strings.hasPrefix(lines[0], "# Title: ") && strings.hasPrefix(lines[1], "## Date: ") {
+    return revisioned(name, lines, wrong, id);
+  }
+  const head = rows(lines, 2, "- ");
+  const at = 2 + len(head);
+  const status = valueIn(head, "Handoff");
+  try refuse(!strings.hasPrefix(lines[0], "# ") || lines[1] != "" || lines[at] != "", wrong);
+  try refuse(!ordered(head, ["Handoff", "Branch", "Base", "Next", "Follows"]), wrong + ": a field is unknown, twice there or out of order");
+  try refuse(!list.contains(["Open", "Done"], status) || valueIn(head, "Branch") == "", wrong + ": it needs a status and a branch");
+  return ok(Handoff(name: name, title: strings.trimPrefix(lines[0], "# "), status: status, branch: valueIn(head, "Branch"), base: valueIn(head, "Base"), next: valueIn(head, "Next"), follows: valueIn(head, "Follows"), details: between(lines, at + 1, len(lines)), view: text, id: id));
+}
+
+// The older kind: the current view, then a list of revisions, then a copy of the view for each. The view is what
+// its own tool prints for it. A file whose last copy is not its view was cut off or changed by hand.
+fn revisioned(name: string, lines: []string, wrong: string, id: string) -> Result<Handoff> {
+  const head = rows(lines, 1, "## ");
+  const at = 1 + len(head);
+  const known = ["Date", "Status", "Next phase", "Branch", "Base"];
+  const status = valueIn(head, "Status");
+  try refuse(lines[at] != "## Details:" || !ordered(head, known), wrong);
+  try refuse(!list.contains(["Open", "In Progress", "Done", "Closed"], status), wrong + ": its status is " + status);
+  const cut = at + len(list.takeWhile(list.drop(lines, at), (line: string) => !strings.hasPrefix(line, "## Revision:")));
+  try refuse(cut >= len(lines) - 1 || lines[cut] != "## Revision:", wrong + ": it has no revisions");
+  const listed = list.takeWhile(
+    list.drop(lines, cut + 1),
+    (line: string) => strings.hasPrefix(line, "- ")
+  );
+  const count = len(listed);
+  const copies = list.filter(
+    list.range(cut + 1, len(lines)),
+    (i: int) => strings.hasPrefix(lines[i], "### Revision ") && digits(strings.trimPrefix(lines[i], "### Revision "))
+  );
+  try refuse(count == 0 || len(copies) != count || copies[0] != cut + 1 + count, wrong + ": a revision is missing");
+  for i in list.seq(count) {
+    const right = strings.hasPrefix(listed[i], "- " + str(i + 1) + "_") && lines[copies[i]] == "### Revision " + str(i + 1);
+    try refuse(!right, wrong + ": its revisions are out of order");
+  }
+  const from = copies[count - 1] + 1;
+  const newest = rows(lines, from, "- ");
+  const body = from + len(newest) + len(list.takeWhile(list.drop(lines, from + len(newest)), (line: string) => line != "#### Details")) + 1;
+  try refuse(body >= len(lines), wrong + ": its last revision is cut off");
+  const title = strings.trimPrefix(lines[0], "# Title: ");
+  const details = between(lines, at + 1, cut);
+  try refuse(!agree(newest, head, known) || valueIn(newest, "Title") != title || between(lines, body, len(lines) - 1) != details, wrong + ": its last revision is not what it shows");
+  const view = between(lines, 0, cut) + "\n## Revision: " + str(count) + "\n";
+  return ok(Handoff(name: name, title: title, status: status, branch: valueIn(head, "Branch"), base: valueIn(head, "Base"), next: valueIn(head, "Next phase"), follows: "", details: details, view: view, id: id));
+}
+
+fn stamp(s: string) -> bool {
+  return len(s) == 16 && strings.substring(s, 8, 9) == "T" && strings.hasSuffix(s, "Z") && digits(strings.substring(s, 0, 8) + strings.substring(s, 9, 15));
+}
+
+// Nen's names start with the time, the older kind's end with it. Any other file in the folder is not a handoff.
+fn stamped(name: string) -> bool {
+  const stem = strings.trimSuffix(name, ".md");
+  const n = len(stem);
+  const nens = stamp(strings.substring(stem, 0, 16)) && strings.substring(stem, 16, 17) == "-";
+  const older = stamp(strings.substring(stem, n - 16, n)) && strings.substring(stem, n - 18, n - 16) == "--";
+  return stem != name && (nens || older);
+}
+
+fn readOne(folder: fs.Root, name: string) -> Result<Handoff> @effects(fs) {
+  return handoffIn(name, bytes.toString(try fs.readAt(folder, name)));
+}
+
+// Every handoff in this worktree. One that does not read is an error: it could be the one that is wanted.
+fn handoffs(r: Repo) -> Result<[]Handoff> @effects(fs) {
+  if !(try fs.lstat(r.root + "/handoff")).exists {
+    return ok([]);
+  }
+  const folder = try fs.openRootAt(try fs.root(r.root), "handoff", false);
+  let some: []Handoff = [];
+  for name in list.filter(try fs.listAt(folder), (n: string) => stamped(n)) {
+    some = list.concat(some, [try readOne(folder, name)]);
+  }
+  return ok(some);
+}
+
+// What follows this handoff as it stands. If the file has changed since, nothing does.
+fn after(some: []Handoff, h: Handoff) -> []Handoff {
+  return list.filter(some, (o: Handoff) => o.follows == h.name + " " + h.id);
+}
+
+fn nameAll(some: []Handoff) -> string {
+  return list.join(
+    list.map(some, (h: Handoff) => "\n  handoff/" + h.name + " (" + h.status + ", " + if_(h.branch == "", "no branch", "branch " + h.branch) + ")"),
+    ""
+  );
+}
+
+// The one handoff that the work on this branch goes on from: open before in progress, which only the older kind can be.
+// Whatever leaves a doubt is refused with the ones it could be.
+fn pick(r: Repo, some: []Handoff) -> Result<Handoff> @effects(env, exec) {
+  const here = try branchOf(r);
+  let live: []Handoff = [];
+  for h in some {
+    if len(after(some, h)) == 0 && list.contains(["Open", "In Progress"], h.status) {
+      live = list.concat(live, [h]);
+    }
+  }
+  for status in ["Open", "In Progress"] {
+    const these = list.filter(live, (h: Handoff) => h.status == status);
+    const mine = list.filter(these, (h: Handoff) => h.branch == here);
+    const fits = list.filter(these, (h: Handoff) => h.branch == here || h.branch == "");
+    if len(fits) > 0 {
+      const sure = len(fits) == 1 && (len(mine) == 1 || len(these) == 1);
+      try refuse(!sure, "more than one handoff could be meant on branch " + here + ", so name one:" + nameAll(these));
+      return ok(fits[0]);
+    }
+  }
+  return err("no handoff for branch " + here + " is open in this worktree" + if_(len(live) == 0, "", ". Those for others:" + nameAll(live)));
+}
+
+fn chosen(job: Job, r: Repo) -> Result<Handoff> @effects(env, exec, fs) {
+  const wanted = option_(job, "");
+  if wanted == "" {
+    return pick(r, try handoffs(r));
+  }
+  const name = strings.trimPrefix(strings.trimPrefix(wanted, r.root + "/"), "handoff/");
+  try refuse(
+    strings.contains(name, "/"),
+    wanted + " is not in this worktree's handoff/"
+  );
+  return readOne(try fs.openRootAt(try fs.root(r.root), "handoff", false), name);
+}
+
+// A pasted text that somebody's chat or terminal cuts short loses its end, where the next step often is.
+fn fits(view: string) -> Result<int> {
+  return refuse(len(view) > 16384, "this handoff is " + str(len(view)) + " bytes, and a kickoff carries at most 16384: shorten its details");
+}
+
+// Writes it as a new file and prints its path. Only where git ignores it, because handoffs are private notes.
+fn writeNew(r: Repo, h: Handoff) -> Result<int> @effects(env, exec, fs, time) {
+  const values = [h.status, h.branch, h.base, h.next, h.follows];
+  const names = ["Handoff", "Branch", "Base", "Next", "Follows"];
+  const head = list.filter(list.seq(5), (i: int) => values[i] != "")
+    |> list.map((i: int) => "- " + names[i] + ": " + values[i] + "\n");
+  const text = "# " + h.title + "\n\n" + list.join(head, "") + "\n" + h.details + if_(strings.hasSuffix(h.details, "\n"), "", "\n");
+  try fits(text);
+  try handoffIn("(new)", text);
+  const now = strings.replace(strings.replace(time.iso(try time.now()), "-", ""), ":", "");
+  const stem = now + "-" + slug(h.title, "handoff");
+  const ignored = try ask(r.root, ["check-ignore", "--quiet", "--", "handoff/" + stem + ".md"]);
+  try refuse(ignored.code != 0, "git does not ignore handoff/, so a commit could publish what this says: add /handoff/ to .gitignore");
+  const folder = try fs.openRootAt(try fs.root(r.root), "handoff", true);
+  for n in list.range(1, 100) {
+    const name = stem + if_(n == 1, "", "-" + str(n)) + ".md";
+    if try fs.createExclusiveAt(folder, name, bytes.fromString(text)) {
+      io.println("handoff/" + name);
+      return ok(0);
+    }
+  }
+  return err(stem + ".md and 98 more names are taken");
+}
+
+// The handoff with what the options change in it.
+fn revised(job: Job, r: Repo, old: Handoff) -> Result<Handoff> @effects(env, exec) {
+  let h = old;
+  if has(job, "--details") {
+    try visible(job.details, "the details");
+    try refuse(strings.trim(job.details) == "", "the details are empty");
+    h.details = job.details;
+  }
+  if has(job, "--next") {
+    h.next = option_(job, "--next");
+    if h.next != "" {
+      h.next = try oneLine(h.next, "--next");
+    }
+  }
+  if has(job, "--branch") {
+    h.branch = option_(job, "--branch");
+    const good = try ask(r.root, ["check-ref-format", "refs/heads/" + h.branch]);
+    try refuse(good.code != 0, "--branch: " + h.branch + " is no name for a branch");
+  }
+  if h.branch == "" {
+    h.branch = try branchOf(r);
+  }
+  h.status = if_(has(job, "--done"), "Done", "Open");
+  return ok(h);
+}
+
+fn update(job: Job, r: Repo) -> Result<int> @effects(env, exec, fs, time) {
+  try locked(r, 100);
+  const old = try chosen(job, r);
+  const newer = after(try handoffs(r), old);
+  try refuse(len(newer) > 0, "handoff/" + old.name + " already has a newer version:" + nameAll(newer));
+  try refuse(
+    list.contains(["Done", "Closed"], old.status),
+    "handoff/" + old.name + " is " + old.status
+  );
+  let h = try revised(job, r, old);
+  h.follows = old.name + " " + old.id;
+  return writeNew(r, h);
+}
+
+// owner/name from the address of origin, without the host and whatever secret is in it.
+fn origin(r: Repo) -> Result<string> @effects(env, exec) {
+  const found = try ask(r.root, ["remote", "get-url", "origin"]);
+  const parts = strings.split(chomp(found.out), "@");
+  const path = strings.split(
+    strings.replace(strings.trimSuffix(parts[len(parts) - 1], ".git"), ":", "/"),
+    "/"
+  );
+  return ok(if_(found.code == 0, list.join(list.drop(path, len(path) - 2), "/"), "no origin"));
+}
+
+// What a fresh session needs to be told that the handoff may not say, asked now.
+fn facts(r: Repo) -> Result<[]string> @effects(env, exec) {
+  const commit = try commitOf(r, "HEAD");
+  const branch = branchOf(r);
+  let state = "no commit yet";
+  let alone = "";
+  if commit != "" {
+    state = "commit " + commit;
+    alone = try git(r.root, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
+  }
+  const open_ = len(try dirty(r, ""));
+  const lost = [
+    if_(alone == "" || alone == "0", "", alone + " commits that were not pushed"),
+    if_(open_ == 0, "", str(open_) + " files that are not committed")
+  ];
+  const only = list.filter(lost, (s: string) => s != "");
+  return ok(list.concat(["Repository: " + try origin(r), "Written on: " + if_(branch.ok, "branch " + branch.value, "no branch") + ", " + state], if_(len(only) == 0, [], ["Only on this machine: " + list.join(only, " and ")])));
+}
+
+// The text for a fresh session. The lines around the handoff hold its digest, so nothing in it can end it early.
+fn kickoff(r: Repo, h: Handoff) -> Result<int> @effects(env, exec) {
+  try refuse(
+    list.contains(["Done", "Closed"], h.status),
+    "handoff/" + h.name + " is " + h.status + ", so there is nothing to resume"
+  );
+  try fits(h.view);
+  const mark = strings.substring(digest.sha256hex(bytes.fromString(h.view)), 0, 12);
+  const intro = ["Resume this work: " + strings.trim(h.title), "", "In the checkout it was written in, read it with `nen handoff current handoff/" + h.name + "`.", "Git does not carry that file. Anywhere else, what stands between the two marked lines is all of it.", ""];
+  const lines = list.flatten([intro, try facts(r), ["", "--- handoff " + mark + " ---", chomp(h.view), "--- end of handoff " + mark + " ---"]]);
+  io.println(list.join(lines, "\n"));
+  return ok(0);
+}
+
+fn handOff(job: Job, r: Repo) -> Result<int> @effects(env, exec, fs, time) {
+  if job.action == "handoff create" {
+    const title = try oneLine(option_(job, "--title"), "the title");
+    return writeNew(r, try revised(job, r, Handoff(name: "", title: title, status: "", branch: "", base: "", next: "", follows: "", details: "", view: "", id: "")));
+  }
+  if job.action == "handoff update" {
+    return update(job, r);
+  }
+  const h = try chosen(job, r);
+  const others = handoffs(r);
+  const newer = after(others.value, h);
+  // What is pasted elsewhere carries no warning with it.
+  if job.action == "handoff kickoff" {
+    try others;
+    try refuse(len(newer) > 0, "there is a newer version of it:" + nameAll(newer));
+  }
+  if !others.ok {
+    io.eprintln("nen: could not tell whether a newer version of it exists: " + str(others.error));
+  } else if len(newer) > 0 {
+    io.eprintln("nen: there is a newer version of it:" + nameAll(newer));
+  }
+  if h.status == "In Progress" || h.branch == "" {
+    io.eprintln("nen: handoff/" + h.name + if_(h.branch == "", " names no branch", " is in progress, so somebody may be at work on it"));
+  }
+  if job.action == "handoff kickoff" {
+    return kickoff(r, h);
+  }
+  io.print(if_(job.action == "handoff current", h.view, "handoff/" + h.name + "\n"));
+  return ok(0);
+}

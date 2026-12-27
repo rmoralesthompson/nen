@@ -38,6 +38,9 @@ fn numberOf(name: string) -> int {
 fn claimed(r: Repo, folders: []string) -> Result<[]string> @effects(env, exec, fs) {
   let found: []string = [];
   for tree in list.concat([r.root], try worktrees(r)) {
+    if !try fs.exists(tree) {
+      io.eprintln("nen: the worktree " + tree + " is out of reach, so a number taken there and not committed is not seen");
+    }
     for folder in folders {
       if try fs.exists(tree + "/" + folder) {
         found = list.concat(found, try fs.list(tree + "/" + folder));
@@ -73,15 +76,18 @@ fn newSpec(r: Repo, wanted: string) -> Result<int> @effects(env, exec, fs) {
   const title = try oneLine(wanted, "the title");
   const folders = (try load(r.root)).specs;
   try refresh(r);
-  try locked(r, 300);
+  try locked(r, 100);
   const taken = list.map(try claimed(r, folders), (name: string) => numberOf(name));
   const next = 1 + list.reduce(taken, 0, (most: int, n: int) => if_(n > most, n, most));
   try refuse(next > 9999, "the numbers of four digits are used up");
   const number = strings.substring(str(10000 + next), 1, 5);
   const name = number + "-" + slug(title, "spec") + ".md";
   const text = "# " + number + " — " + title + "\n\n**Status** — draft\n\n## Why\n\n## Done is\n\nS1:\n\n```sh\n# one command per line, each of which can fail\n```\n\n## Slices\n\n1. [ ] **S1**\n";
-  try fs.mkdirAll(r.root + "/" + folders[0]);
-  const place = try fs.openRootAt(try fs.root(r.root), folders[0], false);
+  // One folder at a time, because a link on the way could lead out of the repository.
+  let place = try fs.root(r.root);
+  for part in strings.split(folders[0], "/") {
+    place = try fs.openRootAt(place, part, true);
+  }
   try refuse(!try fs.createExclusiveAt(place, name, bytes.fromString(text)), name + " is already there");
   io.println(folders[0] + "/" + name);
   return ok(0);

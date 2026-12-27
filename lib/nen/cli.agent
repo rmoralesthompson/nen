@@ -114,7 +114,10 @@ fn verbs() -> []Verb {
 }
 
 fn help(only: string) -> string {
-  const some = list.filter(verbs(), (v: Verb) => only == "" || v.name == only);
+  const some = list.filter(
+    verbs(),
+    (v: Verb) => only == "" || strings.hasPrefix(v.name + " ", only + " ")
+  );
   const rows = list.map(some, (v: Verb) => "nen " + v.name + v.usage + "\n    " + v.about);
   return list.join(rows, "\n") + "\nExit codes: 0 green, 1 red, 2 could not verify, 64 wrong usage.";
 }
@@ -130,6 +133,10 @@ fn parsed(args: []string, home: string) -> Result<Job> {
   const paired = len(list.filter(verbs(), (v: Verb) => v.name == two)) > 0;
   const action = if_(paired, two, one);
   const known = list.filter(verbs(), (v: Verb) => v.name == action);
+  const group = len(list.filter(verbs(), (v: Verb) => strings.hasPrefix(v.name, one + " "))) > 0;
+  if group && (two == one + " --help" || two == one + " -h") {
+    return ok(blank("help " + one, home));
+  }
   try refuse(len(known) == 0, "there is no command " + two);
   const verb_ = known[0];
   let job = blank(action, home);

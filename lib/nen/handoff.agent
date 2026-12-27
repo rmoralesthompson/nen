@@ -238,7 +238,7 @@ fn revised(job: Job, r: Repo, old: Handoff) -> Result<Handoff> @effects(env, exe
 }
 
 fn update(job: Job, r: Repo) -> Result<int> @effects(env, exec, fs, time) {
-  try locked(r, 300);
+  try locked(r, 100);
   const old = try chosen(job, r);
   const newer = after(try handoffs(r), old);
   try refuse(len(newer) > 0, "handoff/" + old.name + " already has a newer version:" + nameAll(newer));
@@ -306,6 +306,11 @@ fn handOff(job: Job, r: Repo) -> Result<int> @effects(env, exec, fs, time) {
   const h = try chosen(job, r);
   const others = handoffs(r);
   const newer = after(others.value, h);
+  // What is pasted elsewhere carries no warning with it.
+  if job.action == "handoff kickoff" {
+    try others;
+    try refuse(len(newer) > 0, "there is a newer version of it:" + nameAll(newer));
+  }
   if !others.ok {
     io.eprintln("nen: could not tell whether a newer version of it exists: " + str(others.error));
   } else if len(newer) > 0 {

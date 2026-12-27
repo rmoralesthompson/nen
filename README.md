@@ -87,7 +87,7 @@ nen handoff update --done                                        # nothing more 
 ```
 
 Without a file name they use the one that `nen handoff resolve` prints: the one open handoff for this branch. If there is none, or more than one could be meant,
-the answer is 2 and says which. Paths are from the top of the repository.
+the answer is 2 and says which. A handoff is at most 16,384 bytes, so that a kickoff can carry all of it. Paths are from the top of the repository.
 
 An older kind of handoff, one file with a `## Revision:` history, reads back exactly, and Nen can go on from it. It never changes that file.
 

@@ -137,7 +137,7 @@ fn locked(r: Repo, tries: int) -> Result<int> @effects(fs) {
     return ok(0);
   }
   try fs.closeRoot(root);
-  try refuse(tries == 0, "another nen has held the lock in " + r.state + " for 30 s");
+  try refuse(tries == 0, "another nen has held the lock in " + r.state + " for 10 s");
   time.sleep(100ms);
   return locked(r, tries - 1);
 }

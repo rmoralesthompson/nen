@@ -26,6 +26,8 @@ create() {
   holds "git does not see it" test -z "$(git status --porcelain)"
   before=$(cksum "$file"); for n in 1 2 3; do made 'A Kite: 2 m/s'; done
   holds "the same title at the same time is another file" test "$(ls handoff | wc -l)" -eq 4 -a "$(cksum "$file")" != "$before"
+  local s n; for s in 0 1 2 3 4 5 6 7 8; do n=$(date -u -d "+$s seconds" +%Y%m%dT%H%M%SZ)-full; touch "handoff/$n.md"; for n in "$n"-{2..99}.md; do : > "handoff/$n"; done; done
+  want 2 "no name left" h create --title=Full --details="$SCRATCH/details"; rm handoff/*-full*; want 0 "a name left" h create --title=Full --details="$SCRATCH/details"
   mkdir sub; cd sub; echo x | h create --title Deep --details - >/dev/null; cd ..; holds "goes to the same folder" test -n "$(ls handoff/*-deep.md)"; want 0 "from a subdirectory" h current handoff/"$(basename "$file")"
   file=$(printf 'no newline' | h create --title x --details - --branch other/one); holds "another branch" grep -qx -- '- Branch: other/one' "$file"
   holds "a last line without an end gets one" test -z "$(tail -c1 "$file")"
@@ -53,7 +55,7 @@ the_older_kind() {
   file=$(h update "handoff/$KITE" --next 'tie the tail'); holds "update writes a new file" test -f "$file" -a "$file" != "handoff/$KITE"
   want 0 "which reads" h current "$file"; says "its title is carried" "# Kite: light wind"; says "its branch" "- Branch: work"; says "its base" "- Base: $(printf 'a%.0s' {1..40})"; says "the new next step" "- Next: tie the tail"; says "it is open" "- Handoff: Open"
   holds "its details are carried to the byte" cmp <(sed -n '/^## Details:$/,$p' "$ROOT/test/revisions/kite.view" | sed '1d;$d' | head -c -1) <(sed '1,/^$/d' "$file" | sed '1,/^$/d')
-  h current "handoff/$KITE" >/dev/null; h kickoff "handoff/$KITE" >/dev/null 2>&1; want 2 "a second update of the same file" h update "handoff/$KITE"
+  h current "handoff/$KITE" >/dev/null 2>&1; want 2 "a kickoff of what has a newer version" h kickoff "handoff/$KITE"; says "names the newer one" "$file"; want 2 "a second update of the same file" h update "handoff/$KITE"
   holds "the file is unchanged" cmp "$SCRATCH/before" "handoff/$KITE"; holds "and nothing else is beside it" test "$(ls -A handoff | wc -l)" -eq 2
   holds "the new one is the one to resume" test "$(h resolve)" = "$file"
   want 0 "the old one still reads" h current "handoff/$KITE"; says "with the newer one named" "$file"
@@ -81,7 +83,7 @@ broken_files() {
   head -c -1 "$SCRATCH/good" > "$file"; want 2 "refused: cut by one byte" h current "$file"
   cp "$SCRATCH/good" "$file"; echo nonsense > handoff/kite--20261201T080001Z.md
   want 2 "one that does not read stops resolve" h resolve; says "and is named" "kite--20261201T080001Z.md"
-  want 2 "and update" h update "$file"; want 0 "but not reading another by name" h current "$file"; says "which says what it could not tell" "could not tell"
+  want 2 "and update" h update "$file"; want 0 "but not reading another by name" h current "$file"; says "which says what it could not tell" "could not tell"; want 2 "nor a kickoff, which could be out of date" h kickoff "$file"
   rm handoff/kite*; echo notes > handoff/README.md; want 0 "a file that is no handoff by its name is left alone" h resolve
   ln -s "$(basename "$file")" handoff/link--20261201T080002Z.md; want 2 "a link is not a handoff" h resolve
 }

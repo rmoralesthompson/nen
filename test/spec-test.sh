@@ -42,6 +42,7 @@ other_places() {
   gives "a number on another branch" latent/0008-b.md b
   git worktree add -q -b side "$SCRATCH/side" main; mkdir -p "$SCRATCH/side/latent"; touch "$SCRATCH/side/latent/0011-c.md"
   gives "a number in another worktree, not committed" latent/0012-d.md d
+  git worktree add -q -b unmounted "$SCRATCH/usb" main; mv "$SCRATCH/usb" "$SCRATCH/usb-away"; want 0 "a worktree that is out of reach" "$NEN" spec new z; says "is named" "$SCRATCH/usb"; rm latent/0013-z.md
   git clone -q "$SCRATCH/places" "$SCRATCH/clone"; git checkout -q -b pushed; echo x > latent/0020-later.md; commit; git checkout -q main; cd "$SCRATCH/clone"
   gives "a number pushed since the last fetch" latent/0021-e.md e
   git remote set-url origin "$SCRATCH/nowhere"; gives "without its remote" latent/0022-f.md f
@@ -65,7 +66,9 @@ the_folders() {
   done
   holds "nothing is written outside" test ! -e "$SCRATCH/up" -a ! -e "$SCRATCH/b"
   plain linked; mkdir "$SCRATCH/target"; ln -s "$SCRATCH/target" latent; want 2 "a folder that is a link" "$NEN" spec new Kite
+  printf 'specs = "latent/deep"\n' > nen.toml; want 2 "a folder below a link" "$NEN" spec new Kite
   holds "nothing is written through it" test -z "$(ls -A "$SCRATCH/target")"
+  printf 'specs = "a/b/c"\n' > nen.toml; gives "a folder three deep" a/b/c/0001-kite.md Kite
 }
 
 at_once() {
@@ -78,14 +81,22 @@ at_once() {
   holds "without a gap" test -e "$(ls "$SCRATCH"/race*/latent/0012-*.md)"
 }
 
+the_lock() {
+  plain held; mkdir -p .git/nen
+  python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w"); time.sleep(60)' .git/nen/lock "$SCRATCH/ready" & local pid=$!
+  for _ in $(seq 100); do [ -e "$SCRATCH/ready" ] && break; sleep 0.1; done
+  want 2 "a lock that is never given up" "$NEN" spec new Kite; holds "nothing is written" test ! -e latent
+  kill $pid; wait $pid 2>/dev/null; gives "once it is" latent/0001-kite.md Kite
+}
+
 wrong_usage() {
   plain usage; local bad
   for bad in "spec" "spec old" "spec new" "spec new --json a" "spec new a b"; do want 64 "wrong usage: $bad" "$NEN" $bad; done
   want 64 "an empty title" "$NEN" spec new ''
-  want 0 "help" "$NEN" spec new --help; says "help" "spec new"; holds "wrong usage writes nothing" test ! -e latent
+  want 0 "help" "$NEN" spec new --help; says "help" "spec new"; want 0 "help for the group" "$NEN" spec --help; says "help for the group" "spec new"; holds "wrong usage writes nothing" test ! -e latent
 }
 
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
-[ $# -gt 0 ] || set -- the_next_number what_it_writes other_places the_folders at_once wrong_usage
+[ $# -gt 0 ] || set -- the_next_number what_it_writes other_places the_folders at_once the_lock wrong_usage
 together "$@"
 done_testing

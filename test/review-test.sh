@@ -215,7 +215,8 @@ the_base() {
   git checkout -q main; echo x > x; commit; fetched; git checkout -q work; git rebase -q main; act 'exit 1'
   git reset -q --hard HEAD~1; sed -i.bak '15s/same/off/' same.txt; rm same.txt.bak; commit; want 2 "also on a newer base, where no call is left" "$NEN" review; says "it is named" "every approved call"
 
-  change lost --reviewer fable:medium --review-calls 2; "$NEN" review >/dev/null 2>&1; git checkout -q main; echo x > x; commit; fetched; git checkout -q work; git rebase -q main
+  change lost --reviewer fable:medium --review-calls 3; "$NEN" review >/dev/null 2>&1; git checkout -q main; echo x > x; commit; fetched; git checkout -q work; git rebase -q main
+  want 0 "read again on a newer base" "$NEN" review --again; holds "no record says that a call came to nothing" test "$(cat .git/nen/reviews/*.json | grep -c 'could not verify')" -eq 0
   act 'exit 1'; want 2 "a call that comes to nothing on a newer base" "$NEN" review --again; says "the base is said to have moved" "the base moved"
   want 0 "leaves the finished review" "$NEN" review; says "and is not hidden" "was could not verify before"
 

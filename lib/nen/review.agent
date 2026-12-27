@@ -334,7 +334,11 @@ fn keepReview(s: Subject, old: Filed, it: Review) -> Result<int> @effects(fs) {
     keeps = old.review;
     keeps.before = list.concat(keeps.before, [Earlier(answer: it.answer, at: it.at)]);
   }
-  return fs.write(reviewsIn(s.repo) + "/" + keeps.key + ".json", json.encode(keeps) + "\n");
+  return file(s, keeps);
+}
+
+fn file(s: Subject, it: Review) -> Result<int> @effects(fs) {
+  return fs.write(reviewsIn(s.repo) + "/" + it.key + ".json", json.encode(it) + "\n");
 }
 
 // One reviewer, from its lock to its record. An error is one that spent no call.
@@ -425,6 +429,10 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   }
   if it.tokens > s.config.reviewTokens {
     it.notes = ["it used " + str(it.tokens) + " tokens, over the limit of " + str(s.config.reviewTokens) + ", which changes no answer"];
+  }
+  // The call has ended, so the finished review it was added to is first put back as it was.
+  if old.found {
+    try file(s, old.review);
   }
   try keepReview(s, old, it);
   if free {

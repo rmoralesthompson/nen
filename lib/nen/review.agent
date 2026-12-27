@@ -367,10 +367,10 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   const was = try standing(s, reviewer, false);
   const taken = reserve(s, reviewer, 1);
   if !taken.ok {
-    // The newest call may be one that came to nothing, which its finished review holds.
+    // The newest call may be one that came to nothing, which its finished review holds. Both may be of one second.
     let end = Earlier(answer: was.review.answer, at: was.review.at, why: was.review.why);
     for old in was.review.before {
-      end = if_(old.at > end.at, old, end);
+      end = if_(old.at >= end.at, old, end);
     }
     return err(str(taken.error) + if_(was.found, "; the last one, at " + end.at + ": " + end.why, ""));
   }

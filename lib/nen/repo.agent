@@ -184,15 +184,19 @@ fn submodules(r: Repo, commit: string) -> Result<[]string> @effects(env, exec) {
   return ok(list.filter(rows, (row: string) => row != ""));
 }
 
+// The clone's object store, as GIT_ALTERNATE_OBJECT_DIRECTORIES takes it.
+fn objectsOf(r: Repo) -> Result<string> @effects(env, exec) {
+  const real = try git(r.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+  return ok("\"" + strings.replace(strings.replace(real, "\\", "\\\\"), "\"", "\\\"") + "\"");
+}
+
 // The tree the work would have if it were all committed. Neither the person's index nor the object store is
 // written: an untracked file may be large, or a secret, and git would keep it. Both live in `scratch` instead.
 fn shadow(r: Repo, scratch: string, args: []string) -> Result<Done> @effects(env, exec) {
-  const real = try git(r.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
-  const quoted = "\"" + strings.replace(strings.replace(real, "\\", "\\\\"), "\"", "\\\"") + "\"";
   const c = program(r.root, list.concat(["git"], args))
     |> process.withEnv("GIT_INDEX_FILE", scratch + "/index")
     |> process.withEnv("GIT_OBJECT_DIRECTORY", scratch + "/objects")
-    |> process.withEnv("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted);
+    |> process.withEnv("GIT_ALTERNATE_OBJECT_DIRECTORIES", try objectsOf(r));
   return call(c, "git");
 }
 

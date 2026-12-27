@@ -193,7 +193,7 @@ fn current(r: Repo) -> Result<Vow> @effects(env, exec) {
   const branch = try branchOf(r);
   const trunk = try mainOf(r);
   const spent = if_(trunk != "" && trunk != branch, ["--not", trunk], []);
-  const args = ["log", "-z", "--topo-order", "--format=%H%n%aI%n%B", "--grep=^Nen-Slice: ", "HEAD"];
+  const args = ["log", "-z", "--topo-order", "--format=%H%n%B", "--grep=^Nen-Slice: ", "HEAD"];
   const log = try git(r.root, list.concat(args, spent));
   let mine = list.new<Approval>();
   let others = list.new<Approval>();
@@ -222,11 +222,17 @@ fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @eff
   const cut = if_(strings.contains(about, "#"), strings.indexOf(about, "#"), len(about));
   const spec = strings.substring(about, 0, cut);
   const slice = strings.substring(about, cut + 1, len(about));
-  const commands = try finishLine((try show(r, commit, spec)).text, slice);
+  const text = (try show(r, commit, spec)).text;
+  const commands = try finishLine(text, slice);
   try refuse(packed(commands) != trailer(message, "Nen-Finish"), "the approval " + strings.substring(commit, 0, 12) + " does not match the finish line in its own commit");
   const config = try settings((try show(r, commit, "nen.toml")).text);
   const calls = strings.parseInt(trailer(message, "Nen-Review-Calls"));
-  // The approval by when and how it was given, which a rebase does not change: it brings no new calls.
-  const grant = packed(list.drop(strings.lines(message), 1));
+  // The approval by what it says and the time that `begin` wrote in the spec, neither of which a rebase changes: it
+  // brings no new calls.
+  const mark = list.filter(
+    strings.lines(text),
+    (line: string) => strings.hasPrefix(line, "**Approved** ")
+  );
+  const grant = packed(list.concat(list.take(mark, 1), list.drop(strings.lines(message), 1)));
   return ok(Approval(reviewers: trailers(message, "Nen-Reviewer"), calls: if_(calls.ok, calls.value, 0), grant: grant, spec: spec, slice: slice, base: trailer(message, "Nen-Base"), commands: commands, commit: commit, prepare: config.prepare, branch: trailer(message, "Nen-Branch")));
 }

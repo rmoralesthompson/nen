@@ -183,6 +183,9 @@ fn begin(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   for line in made.commands {
     io.println("  " + line);
   }
+  if len(made.reviewers) > 0 {
+    io.println("review by " + list.join(made.reviewers, ", ") + ", in at most " + str(made.calls) + " calls");
+  }
   return ok(0);
 }
 

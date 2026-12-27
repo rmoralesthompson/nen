@@ -27,7 +27,6 @@ struct Review {
   commit: string;
   tree: string;
   base: string;
-  change: string;
   models: []string;
   summary: string;
   accepts: string;
@@ -70,6 +69,7 @@ struct Opinion {
 }
 
 struct Ending {
+  subtype: string;
   is_error: bool;
   result: string;
   usage: Usage;
@@ -77,14 +77,13 @@ struct Ending {
   structured_output: Opinion;
 }
 
-// What every reviewer of one run is given. `change` names the slice's own diff, wherever its base has moved to.
+// What every reviewer of one run is given.
 struct Subject {
   repo: Repo;
   now: Approval;
   commit: string;
   tree: string;
   base: string;
-  change: string;
   diff: string;
   folder: string;
   logs: string;
@@ -162,11 +161,36 @@ fn movedBase(r: Repo, now: Approval) -> Result<string> @effects(env, exec) {
   return ok(if_(forward, shared, now.base));
 }
 
-// The same for the same change on another base: without line numbers and the ids of whole files.
-fn changeOf(r: Repo, base: string, commit: string) -> Result<string> @effects(env, exec) {
-  const script = "git diff-tree -p --binary --no-renames \"$1\" \"$2\" | LC_ALL=C sed -e 's/^@@ .*/@@/' -e '/^index /d' | git hash-object --stdin";
-  const c = program(r.root, ["bash", "-o", "pipefail", "-c", script, "nen", base, commit]);
-  return ok(chomp((try need(try call(c, "bash"), "diff-tree")).out));
+// Whether an earlier review read this very change: the same tree from the same base, or a base that has moved on since,
+// where git puts what was read on the new base and gets this tree.
+fn sameChange(s: Subject, was: Review) -> Result<bool> @effects(env, exec) {
+  if was.base == s.base {
+    return ok(was.tree == s.tree);
+  }
+  const forward = try isAncestor(s.repo, was.base, s.base);
+  const args = ["merge-tree", "--write-tree", "--merge-base", was.base, s.base, was.commit];
+  const moved = try ask(s.repo.root, args);
+  return ok(forward && moved.code == 0 && chomp(moved.out) == s.tree);
+}
+
+// The change as one text. It is made in an empty repository beside this one, because attributes and settings here, some
+// of which git shows nowhere, could leave a file's content out of it.
+fn diffOf(r: Repo, scratch: string, base: string, commit: string) -> Result<string> @effects(env, exec) {
+  const empty = scratch + "/objects/empty.git";
+  const format = try git(r.root, ["rev-parse", "--show-object-format"]);
+  try git(
+    r.root,
+    ["init", "--quiet", "--bare", "--template=", "--object-format=" + format, empty]
+  );
+  const args = ["git", "-c", "core.attributesFile=/dev/null", "diff-tree", "-p", "--no-renames", base, commit];
+  const c = program(empty, args)
+    |> process.withEnv("GIT_ATTR_NOSYSTEM", "1")
+    |> process.withEnv("GIT_ALTERNATE_OBJECT_DIRECTORIES", try objectsOf(r));
+  const diff = try call(c, "git");
+  try refuse(diff.code != 0 && !diff.full, "git diff-tree failed: " + diff.error);
+  try refuse(len(diff.out) > 500000, "the change is over the 500,000 bytes that one review can hold, so it has to be split");
+  try refuse(diff.out == "", "there is no change to review");
+  return ok(diff.out);
 }
 
 fn schema() -> string {
@@ -210,7 +234,7 @@ fn standing(s: Subject, reviewer: string, finished: bool) -> Result<Filed> @effe
     const old = filed(s.repo, name);
     const was = old.review;
     const counts = !finished || was.answer != "could not verify";
-    if old.found && counts && was.reviewer == reviewer && was.change == s.change && was.at > newest.review.at && try isAncestor(s.repo, was.base, s.base) {
+    if old.found && counts && was.reviewer == reviewer && was.at > newest.review.at && try sameChange(s, was) {
       newest = old;
     }
   }
@@ -275,12 +299,15 @@ fn understood(asks: Review, log: string) -> (Review, bool) {
   it.accepts = plain(own.newly_accepts);
   it.findings = list.map(own.findings, (f: Finding) => Finding(severity: if_(f.severity == "minor", "minor", "blocking"), path: plain(f.path), line: f.line, claim: plain(f.claim), reproduction: plain(f.reproduction)));
   const others = list.filter(it.models, (m: string) => !isModel(asked, m));
-  const free = final.is_error && it.tokens + it.cached == 0 && final.total_cost_usd == 0.0;
-  if it.why != "" && !final.is_error {
+  const failed = final.is_error || final.subtype != "success";
+  // `<synthetic>` is the program itself speaking, when no model did.
+  const silent = len(list.filter(it.models, (m: string) => m != "<synthetic>")) == 0 && len(it.models) > 0;
+  const free = failed && silent && it.tokens + it.cached == 0 && final.total_cost_usd == 0.0;
+  if it.why != "" && !failed {
     return (it, false);
   }
-  if final.is_error {
-    it.why = "it reported an error: " + strings.substring(plain(final.result), 0, 300);
+  if failed {
+    it.why = "it reported an error (" + plain(final.subtype) + "): " + strings.substring(plain(final.result), 0, 300);
   } else if len(it.models) == 0 || len(others) > 0 {
     it.why = "asked for " + asked + ", and the answer came from " + if_(len(others) == 0, "nobody knows whom", list.join(others, ", "));
   } else if own.verdict == "unsound" || len(list.filter(it.findings, blocks)) > 0 {
@@ -350,7 +377,6 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
     commit: s.commit,
     tree: s.tree,
     base: s.base,
-    change: s.change,
     models: [],
     summary: "",
     accepts: "",
@@ -376,13 +402,13 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   if it.tokens > s.config.reviewTokens {
     it.notes = ["it used " + str(it.tokens) + " tokens, over the limit of " + str(s.config.reviewTokens) + ", which changes no answer"];
   }
-  // A call that came to nothing is added to a finished review of the same tree, and does not replace it.
+  // A call that came to nothing is added to a finished review of the same change, and does not replace it.
   let keeps = it;
-  if it.answer == "could not verify" && old.found && old.review.key == key {
+  if it.answer == "could not verify" && old.found {
     keeps = old.review;
     keeps.before = list.concat(keeps.before, [Earlier(answer: it.answer, at: it.at)]);
   }
-  try fs.write(reviewsIn(s.repo) + "/" + key + ".json", json.encode(keeps) + "\n");
+  try fs.write(reviewsIn(s.repo) + "/" + keeps.key + ".json", json.encode(keeps) + "\n");
   if free {
     try fs.remove(spent);
   }
@@ -429,22 +455,17 @@ fn review(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   }
   const commit = try commitOf(r, "HEAD");
   const base = try movedBase(r, now);
-  const diff = try ask(r.root, ["diff-tree", "-p", "--no-renames", base, commit]);
-  try refuse(diff.code != 0 && !diff.full, "git diff-tree failed: " + diff.error);
-  try refuse(diff.full || len(diff.out) > 500000, "the change is over the 500,000 bytes that one review can hold, so it has to be split");
-  try refuse(diff.out == "", "there is no change to review");
   try fs.mkdirAll(reviewsIn(r));
-  const s = Subject(
+  let s = Subject(
     repo: r,
     now: now,
     commit: commit,
     tree: try git(r.root, ["rev-parse", commit + "^{tree}"]),
     base: base,
-    change: try changeOf(r, base, commit),
-    diff: diff.out,
+    diff: "",
     folder: checkoutIn(r, job.scratch),
     logs: job.scratch + "/objects",
-    config: try settings((try show(r, commit, "nen.toml")).text),
+    config: try settings((try show(r, now.commit, "nen.toml")).text),
     again: has(job, "--again")
   );
   let missing = s.again;
@@ -455,25 +476,36 @@ fn review(job: Job) -> Result<int> @effects(env, exec, fs, time) {
     try sweep(r, parent(job.scratch));
     try claim(job.scratch);
     const made = checkout(r, job.scratch, commit);
-    if !made.ok {
+    const diff = diffOf(r, job.scratch, base, commit);
+    if !made.ok || !diff.ok {
       try clean(r, s.folder);
-      return err(str(made.error));
+      return err(str(if_(made.ok, diff.error, made.error)));
     }
+    s.diff = diff.value;
   }
-  const reviews = readings(s, asked);
+  let reviews = readings(s, asked);
   if missing {
     try clean(r, s.folder);
   }
-  const untested = told("not reviewed, because it is not committed:", try dirty(r, ""));
+  let moved: []string = [];
+  if base != now.base {
+    moved = ["the base moved from the approved " + strings.substring(now.base, 0, 12) + " to " + strings.substring(base, 0, 12) + ", and what the main branch brought is not in this review"];
+  }
+  const notes = list.flatten([moved, othersIn(vow), told("not reviewed, because it is not committed:", try dirty(r, ""))]);
   const answer = worst(list.map(reviews, (it: Review) => it.answer));
   if has(job, "--json") {
+    for i in list.seq(len(reviews)) {
+      let it = reviews[i];
+      it.notes = list.concat(it.notes, notes);
+      reviews = list.flatten([list.take(reviews, i), [it], list.drop(reviews, i + 1)]);
+    }
     io.println(json.encode(reviews));
     return ok(codeOf(answer));
   }
   for it in reviews {
     display(it);
   }
-  for note in list.concat(othersIn(vow), untested) {
+  for note in notes {
     io.println(note);
   }
   io.println(answer + ": review of " + nameOf(now.spec, now.slice) + ", commit " + strings.substring(commit, 0, 12) + ", from " + strings.substring(base, 0, 12));

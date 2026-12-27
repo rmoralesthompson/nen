@@ -25,7 +25,7 @@ change() {
   local dir=$SCRATCH/$1; shift
   git init -q -b main "$dir" && cd "$dir" || exit 1
   git config user.name t && git config user.email t@example.invalid
-  spec true; seq 30 > base.txt; commit start; git checkout -q -b work
+  spec true; seq 30 > base.txt; yes same | head -40 > same.txt; printf "${TOML:-}" > nen.toml; commit start; git checkout -q -b work
   "$NEN" begin spec.md --slice S1 "$@" >/dev/null || { echo "begin failed in $dir" >&2; exit 1; }
   echo the-change > a.txt; commit change
   export STUB=$dir.stub; mkdir "$STUB"; act 'says; ends'
@@ -50,6 +50,8 @@ answers() {
   answer 2 "no result" 'says'
   answer 2 "a result that was cut short" 'says; ends | head -c 200'
   answer 2 "two results" 'verdict=unsound; says; ends; verdict=sound; ends'
+  answer 2 "a result that does not read, and one that does" 'says; echo "{\"type\":\"result\",\"is_error\":\"x\"}"; ends'
+  answer 2 "a run that the program calls an error" 'says; ends | sed s/success/error_max_turns/'
   answer 2 "an error" 'error=true; says; ends'
   answer 2 "a program that fails after its answer" 'says; ends; exit 1'
   answer 2 "a program that fails after a red one" 'verdict=unsound; says; ends; exit 1'
@@ -59,6 +61,9 @@ answers() {
 
   change nothing --reviewer fable:medium; git checkout -q main -- spec.md; git rm -q a.txt; commit; want 2 "no change at all" "$NEN" review; spent "no change" 0
   change large --reviewer fable:medium; head -c 600000 /dev/zero | tr '\0' x > large.txt; commit; want 2 "a change that is too large to read" "$NEN" review; spent "too large" 0
+  echo '* -diff' > .git/info/attributes; want 2 "nor when git is told not to show it" "$NEN" review; spent "still too large" 0
+  change huge --reviewer fable:medium; head -c 5000000 /dev/zero | tr '\0' x > huge.txt; commit; want 2 "a change longer than nen can hold" "$NEN" review; spent "too long" 0
+  change hidden --reviewer fable:medium; echo '* -diff' > .gitattributes; commit; want 0 "a change that hides itself" "$NEN" review; holds "is shown whole" grep -qxF '+the-change' "$STUB/brief"
 }
 
 the_model() {
@@ -80,7 +85,7 @@ the_calls() {
   want 2 "the call after the limit" "$NEN" review --again; spent "the limit" 2
   want 0 "what was read still counts" "$NEN" review
   echo more >> a.txt; commit; want 2 "a new change has no call left" "$NEN" review; spent "the limit holds for the whole slice" 2
-  git commit -q --amend -m "other words"; git checkout -q main; echo x > x; commit; git checkout -q work; git rebase -q main
+  git commit -q --amend -m "other words"; git checkout -q main; echo x > x; commit; git checkout -q work; git rebase -q --force-rebase --reset-author-date main
   want 2 "a rebase brings no new calls" "$NEN" review; spent "a rebase" 2
 
   change anew --reviewer fable:medium; "$NEN" review >/dev/null 2>&1; echo more >> a.txt; commit; want 2 "one call and two changes" "$NEN" review
@@ -101,6 +106,9 @@ the_calls() {
   want 2 "an error that cost nothing" "$NEN" review; act 'says; ends'; want 0 "leaves its call" "$NEN" review
   change costly --reviewer fable:medium; act 'error=true; says; ends; exit 1'
   want 2 "an error that cost something" "$NEN" review; act 'says; ends'; want 2 "does not" "$NEN" review; spent "a costly error" 1
+
+  change unsaid --reviewer fable:medium; act 'says; echo "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true}"'
+  want 2 "an error that does not say what it cost" "$NEN" review; act 'says; ends'; want 2 "counts" "$NEN" review; spent "an unsaid cost" 1
 
   change missing --reviewer fable:medium; mkdir "$SCRATCH/few"; for tool in bash git env uname rm mkdir dirname sed; do ln -s "$(type -P $tool)" "$SCRATCH/few/$tool"; done
   want 2 "no claude here" env PATH="$SCRATCH/few" "$NEN" review; want 0 "takes no call" "$NEN" review
@@ -126,7 +134,7 @@ two_at_once() {
 }
 
 in_time() {
-  change stubborn --reviewer fable:medium; printf 'review_limit = "1s"\n' > nen.toml; commit
+  TOML='review_limit = "1s"\n' change stubborn --reviewer fable:medium; printf 'review_limit = "20m"\n' > nen.toml; commit
   act 'says; trap "" TERM; sleep 41.$PPID & sleep 41.$PPID; sleep 41.$PPID'
   SECONDS=0; want 2 "a reviewer that ignores the stop signal" "$NEN" review
   holds "ends within its limit and 10 s, after $SECONDS s" test "$SECONDS" -le 11
@@ -150,15 +158,16 @@ what_it_gets() {
   holds "git finds the checkout, not the caller's repository" test "$(grep -c '^GIT_DIR=' "$STUB/env")" -eq 0
   holds "it may only read" test "$(grep -A1 -xF -- --tools "$STUB/args" | tail -1)" = Read,Grep,Glob
   holds "nothing opens more than that" test "$(grep -ciE 'dangerous|bypass|add-dir|^--allowed' "$STUB/args")" -eq 0
-  holds "only inside its folder" arg --restricted; holds "without the change's own hooks and instructions" arg --safe-mode; holds "or servers" arg --strict-mcp-config
+  holds "only inside its folder" arg --restricted; holds "without the change's own hooks and instructions" arg --safe-mode; holds "or servers" arg --strict-mcp-config; holds "nobody is asked for more" arg dontAsk
   holds "it is asked what is newly accepted" grep -q '"required":\[[^]]*"newly_accepts"' "$STUB/args"
   holds "it gets the change" grep -qxF '+the-change' "$STUB/brief"; holds "and the finish line" grep -qx ' *true' "$STUB/brief"
   holds "it does not work in the person's folder" test "$(cat "$STUB/cwd")" != "$PWD"
   act 'echo x > new.txt; says; ends'; want 2 "a reviewer that writes" "$NEN" review --again; says "it is named" new.txt
   act 'echo x > secret; says; ends'; want 2 "even where git ignores it" "$NEN" review --again; says "it is named" secret
-  printf 'review_tokens = "69"\n' > nen.toml; commit; act 'says; ends'
+  TOML='review_tokens = "69"\n' change tokens --reviewer fable:medium; printf 'review_tokens = "999"\n' > nen.toml; commit
   want 0 "more tokens than the limit" "$NEN" review; says "is said" "over the limit of 69"
-  want 0 "as JSON" "$NEN" review --json; holds "it is one list" grep -q '^\[{.*"tokens":70.*\]$' <<<"$out"
+  echo mine > mine.txt; sleep 1; "$NEN" begin spec.md --slice S1 --reviewer fable:medium >/dev/null
+  want 0 "as JSON" "$NEN" review --json; holds "it is one list" grep -q '^\[{.*"tokens":70.*\]$' <<<"$out"; says "it names the other approvals" "2 approvals"; says "and what is not committed" mine.txt
 }
 
 the_reviewers() {
@@ -187,6 +196,15 @@ the_base() {
   act 'verdict=unsound; says; ends'; sleep 1; want 1 "a red one" "$NEN" review --again
   git checkout -q main; echo other >> other.txt; commit; git checkout -q work; git rebase -q main; want 1 "is red on a newer base" "$NEN" review
   act 'says; ends'; sleep 1; want 0 "and read again there" "$NEN" review --again; says "is not hidden" "was red before"; want 0 "the newest counts" "$NEN" review
+
+  change place --reviewer fable:medium --review-calls 2; sed -i.bak '5s/same/off/' same.txt; rm same.txt.bak; commit; "$NEN" review >/dev/null 2>&1
+  git reset -q --hard HEAD~1; sed -i.bak '25s/same/off/' same.txt; rm same.txt.bak; commit; want 0 "the same words in another place" "$NEN" review; spent "are another change" 2
+  git checkout -q main; echo x > x; commit; git checkout -q work; git rebase -q main; act 'exit 1'
+  git reset -q --hard HEAD~1; sed -i.bak '15s/same/off/' same.txt; rm same.txt.bak; commit; want 2 "also on a newer base, where no call is left" "$NEN" review; says "it is named" "every approved call"
+
+  change lost --reviewer fable:medium --review-calls 2; "$NEN" review >/dev/null 2>&1; git checkout -q main; echo x > x; commit; git checkout -q work; git rebase -q main
+  act 'exit 1'; want 2 "a call that comes to nothing on a newer base" "$NEN" review --again; says "the base is said to have moved" "the base moved"
+  want 0 "leaves the finished review" "$NEN" review; says "and is not hidden" "was could not verify before"
 
   change back --reviewer fable:medium --review-calls 2; start=$(git rev-parse main)
   git checkout -q main; git commit -q --allow-empty -m empty; git checkout -q work; git rebase -q main; want 0 "from a newer base" "$NEN" review

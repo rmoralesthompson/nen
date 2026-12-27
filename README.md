@@ -79,8 +79,8 @@ A reviewer is a model and an effort, such as `fable:medium`, that did not write 
 - **It can only read**, in a fresh checkout, and it loads none of the hooks, settings or `CLAUDE.md` that the change may have written. Uncommitted work is not read, and is named.
 - **It always says what the change newly accepts**, beside what it found. A blocking finding is red, a minor one is only shown.
 - **No whole answer is no verdict:** a time limit, an error, a file it changed, or another model than the one asked for is 2.
-- **A finished review is kept** for that change, also when your branch takes in newer commits of the main branch and the change itself stays the same. `--again` spends
-  another call, and what earlier reviews said stays in view.
+- **A finished review is kept** for that change, also when your branch takes in newer commits of the main branch and git puts the same change on them without a conflict.
+  Nen says so, because nobody has read what came in. What the main branch holds is never part of a review. `--again` spends another call, and what earlier reviews said stays in view.
 - **After the last call the answer is 2**, until a new `nen begin` approves more. A call that ended in an error and cost nothing is not counted. The
   count is kept in the clone, so a new clone starts from zero.
 - **Too many tokens** are reported and change no answer. A change of more than 500,000 bytes is not read: split it.
@@ -115,8 +115,8 @@ An optional `nen.toml` at the root:
 prepare = "make bootstrap"   # run first in the fresh checkout; part of what you approve
 limit = "10m"                # for each command: s, m or h, up to 1h
 reviewers = "fable:medium"   # for `begin` when it names none, with spaces between
-review_limit = "20m"         # for each review
-review_tokens = "200000"     # more than this is reported
+review_limit = "20m"         # for each review, as it was when you approved
+review_tokens = "200000"     # more than this is reported; also as you approved it
 specs = "latent"             # folders with numbered specs, with spaces between; new ones go to the first
 ```
 
@@ -130,4 +130,4 @@ What Nen cannot tell you is whether the finish line was worth approving, or whet
 bash test/run.sh
 ```
 
-Runs every test script, in under a minute. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.
+Runs every test script, in about a minute. `bash test/evidence-test.sh records` runs one section. `size-test` holds the code to the limits in the design.

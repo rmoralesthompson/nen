@@ -64,8 +64,19 @@ fn settingsAreRead() -> Result<bool> {
 
 @test
 fn settingsThatDoNotReadAreRefused() -> Result<bool> {
-  for text in ["prepare", "= \"x\"", "prepare =", "prepare = x", "prepare = \"x", "prepare = \"x\" y", "prepare = \"\"\"x\"\"\"", "prepare = 'x\"", "prepare = \"a\\nb\"", "prepare = \"x\\\"", "prepare = \"a\"\nprepare = \"a\"", "prepare = \"a" + nen.octet(13) + "b\"", "[prepare]", "\"prepare\" = \"x\"", "limit = 5", "limit = \"\"", "limit = \"m\"", "limit = \"0m\"", "limit = \"-1m\"", "limit = \"+1m\"", "limit = \"1.5m\"", "limit = \"1 m\"", "limit = \"10\"", "limit = \"3601s\"", "limit = \"61m\"", "limit = \"2h\"", "limit = \"99999999999999999999h\"", "specs = \"\"", "specs = \" \"", "specs = \"/etc\"", "specs = \"a/\"", "specs = \"a//b\"", "specs = \"./a\"", "specs = \"a/..\"", "specs = \"a -r\""] {
+  for text in ["prepare", "= \"x\"", "prepare =", "prepare = x", "prepare = \"x", "prepare = \"x\" y", "prepare = \"\"\"x\"\"\"", "prepare = 'x\"", "prepare = \"a\\nb\"", "prepare = \"x\\\"", "prepare = \"a\"\nprepare = \"a\"", "prepare = \"a" + nen.octet(13) + "b\"", "[prepare]", "\"prepare\" = \"x\"", "limit = 5", "limit = \"\"", "limit = \"m\"", "limit = \"0m\"", "limit = \"-1m\"", "limit = \"+1m\"", "limit = \"1.5m\"", "limit = \"1 m\"", "limit = \"10\"", "limit = \"3601s\"", "limit = \"61m\"", "limit = \"2h\"", "limit = \"99999999999999999999h\"", "specs = \"\"", "specs = \" \"", "specs = \"/etc\"", "specs = \"a/\"", "specs = \"a//b\"", "specs = \"./a\"", "specs = \"a/..\"", "specs = \"a -r\"", "reviewers = \"fable\"", "reviewers = \"fable:low fable:low\"", "review_limit = \"2h\"", "review_tokens = \"\"", "review_tokens = \"-1\"", "review_tokens = \"1k\""] {
     try test.isTrue(!nen.settings(text).ok, text);
+  }
+  return ok(true);
+}
+
+@test
+fn aModelIsKnownByItsName() -> Result<bool> {
+  for one in [("fable", "claude-fable-5-2"), ("opus[1m]", "claude-opus-5-6"), ("fable", "us.anthropic.claude-fable-5-2-v1:0"), ("claude-opus-5", "claude-opus-5"), ("claude-opus-5", "claude-opus-5-20260101")] {
+    try test.isTrue(nen.isModel(one.0, one.1), one.1);
+  }
+  for one in [("fable", "claude-opus-5-6"), ("fable", ""), ("", "claude-opus-5-6"), ("claude-opus-5", "claude-opus-5-6"), ("opus", "opusplan"), ("claude", "claude-opus-5-6"), ("claude-opus-5", "claude-opus-5-2026010x")] {
+    try test.isTrue(!nen.isModel(one.0, one.1), one.0 + " is not " + one.1);
   }
   return ok(true);
 }

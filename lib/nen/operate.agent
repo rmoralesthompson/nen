@@ -175,7 +175,7 @@ fn begin(job: Job) -> Result<int> @effects(env, exec, fs, time) {
     slice: option_(job, "--slice"),
     base: option_(job, "--base"),
     reviewers: all(job, "--reviewer"),
-    calls: if_(calls.ok, calls.value, 0),
+    calls: if_(calls.ok, calls.value, 0 - 1),
     draft: has(job, "--draft-pr")
   );
   const made = try approve(try open(job.cwd), job.cwd, wish);
@@ -189,10 +189,10 @@ fn begin(job: Job) -> Result<int> @effects(env, exec, fs, time) {
 // What this machine has and lacks. Git and bash are looked for as every command finds them.
 fn doctor(job: Job) -> Result<int> @effects(env, exec, fs) {
   let answer = 0;
-  for name in ["git", "bash"] {
+  for name in ["git", "bash", "claude"] {
     const found = call(program("/", [name, "--version"]), name);
-    answer = if_(found.ok, answer, 2);
-    io.println(name + if_(found.ok, " ok: " + strings.lines(found.value.out + "\n")[0], " is missing"));
+    answer = if_(found.ok || name == "claude", answer, 2);
+    io.println(name + if_(found.ok, " ok: " + strings.lines(found.value.out + "\n")[0], " is missing" + if_(name == "claude", ", which only review needs", "")));
   }
   const here = open(job.cwd);
   const config = if_(here.ok, load(here.value.root), err(str(here.error)));
@@ -210,6 +210,9 @@ fn work(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   }
   if job.action == "spec new" {
     return newSpec(try open(job.cwd), option_(job, ""));
+  }
+  if job.action == "review" {
+    return review(job);
   }
   if strings.hasPrefix(job.action, "handoff ") {
     return handOff(job, try open(job.cwd));
@@ -245,7 +248,7 @@ fn done() -> Result<int> {
 fn placed(asks: Job) -> Result<Job> @effects(env, fs, rng) {
   let job = asks;
   job.cwd = try fs.realpath(".");
-  if job.action == "check" || job.action == "ready" {
+  if list.contains(["check", "ready", "review"], job.action) {
     job.scratch = try scratchName();
   }
   // Read here, before anything catches a Ctrl-C, because a read cannot be stopped.

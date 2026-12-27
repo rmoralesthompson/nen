@@ -140,7 +140,7 @@ the_base() {
   git checkout -q --orphan alone && git commit -q -m alone && alone=$(git rev-parse HEAD) && git checkout -q -f work
   want 2 "begin refuses a base this branch does not hold" "$NEN" begin spec.md --slice S1 --base "$alone"
   holds "a refused begin approves nothing" test "$(git log --format=%s | grep -c '^nen: approve')" -eq 1
-  want 0 "what only shows from inside" ags test --effects=env,exec --env "NEN_T_REPO=$PWD" "$ROOT/test/nen_test.agent"; says "and all of it ran" "6 passed, 0 failed"
+  want 0 "what only shows from inside" ags test --effects=env,exec --env "NEN_T_REPO=$PWD" "$ROOT/test/nen_test.agent"; says "and all of it ran" "7 passed, 0 failed"
   message=$(git log -1 --format=%B | sed "s/^Nen-Base: .*/Nen-Base: $(printf '0%.0s' {1..40})/")
   git commit -q --amend -m "$message"
   want 2 "an unknown base" "$NEN" ready; says "an unknown base" "base"
@@ -271,7 +271,7 @@ the_environment() {
   mkdir "$SCRATCH/bare" && ln -s "$(type -P bash)" "$SCRATCH/bare/bash"
   want 2 "doctor without git" env PATH="$SCRATCH/bare" "$NEN" doctor; says "doctor names what is missing" "git is missing"
   want 0 "commands" "$NEN" commands
-  for verb in begin check ready doctor commands; do says "commands lists $verb" "$verb"; done
+  for verb in begin check ready review doctor commands; do says "commands lists $verb" "$verb"; done
   ln -s "$NEN" "$SCRATCH/linked"; want 0 "it runs through a link" "$SCRATCH/linked" --help
   local broken=$SCRATCH/broken; mkdir "$broken"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$broken/"
   sed -i.bak 's/const code = answer();/const code = answer(); const crash = sys.args()[len(sys.args())];/' "$broken/lib/main.agent"

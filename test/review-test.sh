@@ -25,11 +25,12 @@ change() {
   local dir=$SCRATCH/$1; shift
   git init -q -b main "$dir" && cd "$dir" || exit 1
   git config user.name t && git config user.email t@example.invalid
-  spec true; seq 30 > base.txt; yes same | head -40 > same.txt; printf "${TOML:-}" > nen.toml; commit start; git checkout -q -b work
+  spec true; seq 30 > base.txt; yes same | head -40 > same.txt; printf "${TOML:-}" > nen.toml; commit start; fetched; git checkout -q -b work
   "$NEN" begin spec.md --slice S1 "$@" >/dev/null || { echo "begin failed in $dir" >&2; exit 1; }
   echo the-change > a.txt; commit change
   export STUB=$dir.stub; mkdir "$STUB"; act 'says; ends'
 }
+fetched() { git update-ref refs/remotes/origin/main main; }
 act() { printf '%s\n' "$1" > "$STUB/act"; }
 calls() { if [ -f "$STUB/calls" ]; then wc -l < "$STUB/calls" | tr -d ' '; else echo 0; fi; }
 spent() { holds "$1: $2 calls, and it made $(calls)" test "$(calls)" -eq "$2"; }
@@ -64,6 +65,11 @@ answers() {
   echo '* -diff' > .git/info/attributes; want 2 "nor when git is told not to show it" "$NEN" review; spent "still too large" 0
   change huge --reviewer fable:medium; head -c 5000000 /dev/zero | tr '\0' x > huge.txt; commit; want 2 "a change longer than nen can hold" "$NEN" review; spent "too long" 0
   change hidden --reviewer fable:medium; echo '* -diff' > .gitattributes; commit; want 0 "a change that hides itself" "$NEN" review; holds "is shown whole" grep -qxF '+the-change' "$STUB/brief"
+  change global --reviewer fable:medium; mkdir "$SCRATCH/home"; echo '* -diff' > "$SCRATCH/home/attributes"; printf '[core]\n\tattributesFile = %s\n' "$SCRATCH/home/attributes" > "$SCRATCH/home/.gitconfig"
+  # What a machine sets for everyone cannot be set here, so git is asked whether it was told to leave that out.
+  mkdir "$SCRATCH/git"; printf '#!/bin/sh\ncase " $* " in *" diff-tree "*) env > "%s/git.env" ;; esac\nexec "%s" "$@"\n' "$SCRATCH" "$(type -P git)" > "$SCRATCH/git/git"; chmod +x "$SCRATCH/git/git"
+  want 0 "attributes for all of a person's repositories" env HOME="$SCRATCH/home" PATH="$SCRATCH/git:$PATH" "$NEN" review; holds "hide nothing" grep -qxF '+the-change' "$STUB/brief"
+  holds "nor do those of the machine" grep -qxF GIT_ATTR_NOSYSTEM=1 "$SCRATCH/git.env"
 }
 
 the_model() {
@@ -89,6 +95,7 @@ the_calls() {
   want 2 "a rebase brings no new calls" "$NEN" review; spent "a rebase" 2
 
   change anew --reviewer fable:medium; "$NEN" review >/dev/null 2>&1; echo more >> a.txt; commit; want 2 "one call and two changes" "$NEN" review
+  git rebase -q --signoff main; want 2 "nor do other words in the approval" "$NEN" review; spent "a reworded approval" 1
   sleep 1; "$NEN" begin spec.md --slice S1 --reviewer fable:medium >/dev/null; want 0 "a new approval does" "$NEN" review; says "and is not silent" "2 approvals"; spent "a new approval" 2
 
   change race --reviewer fable:medium --reviewer opus:low --review-calls 1; act 'sleep 1; says; ends'
@@ -109,6 +116,11 @@ the_calls() {
 
   change unsaid --reviewer fable:medium; act 'says; echo "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true}"'
   want 2 "an error that does not say what it cost" "$NEN" review; act 'says; ends'; want 2 "counts" "$NEN" review; spent "an unsaid cost" 1
+
+  change free --reviewer fable:medium; act 'says "<synthetic>"; echo "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true}"'
+  want 2 "the program's own error without a cost" "$NEN" review; act 'says; ends'; want 2 "counts too" "$NEN" review; spent "a cost that is not stated" 1
+  change mute --reviewer fable:medium; act 'error=true; tokens=0; ends; exit 1'
+  want 2 "an error that nobody spoke" "$NEN" review; act 'says; ends'; want 2 "counts" "$NEN" review; spent "without a message" 1
 
   change missing --reviewer fable:medium; mkdir "$SCRATCH/few"; for tool in bash git env uname rm mkdir dirname sed; do ln -s "$(type -P $tool)" "$SCRATCH/few/$tool"; done
   want 2 "no claude here" env PATH="$SCRATCH/few" "$NEN" review; want 0 "takes no call" "$NEN" review
@@ -145,6 +157,7 @@ in_time() {
   "$NEN" review >/dev/null 2>&1 & local pid=$!; for _ in $(seq 100); do [ -f "$STUB/started" ] && break; sleep 0.1; done
   kill -TERM $pid; wait $pid; got=$?
   holds "a stopped review could not verify (exit $got)" test "$got" -eq 2
+  holds "its call is on record" test "$(records)" -eq 1; act 'says; ends'; want 2 "and used" "$NEN" review; says "which is said" "stopped"; spent "a stopped one" 1
   holds "leaves no checkout" test "$(git worktree list | wc -l)" -eq 1; holds "leaves no files" test -z "$(ls -A "$TMPDIR")"
   if pgrep -f '^sleep 42\.7' >/dev/null; then fail "it left a process behind"; pkill -f '^sleep 42\.7'; else pass; fi
 }
@@ -158,7 +171,7 @@ what_it_gets() {
   holds "git finds the checkout, not the caller's repository" test "$(grep -c '^GIT_DIR=' "$STUB/env")" -eq 0
   holds "it may only read" test "$(grep -A1 -xF -- --tools "$STUB/args" | tail -1)" = Read,Grep,Glob
   holds "nothing opens more than that" test "$(grep -ciE 'dangerous|bypass|add-dir|^--allowed' "$STUB/args")" -eq 0
-  holds "only inside its folder" arg --restricted; holds "without the change's own hooks and instructions" arg --safe-mode; holds "or servers" arg --strict-mcp-config; holds "nobody is asked for more" arg dontAsk
+  holds "only inside its folder" arg --restricted; holds "without the change's own hooks and instructions" arg --safe-mode; holds "or servers" arg --strict-mcp-config; holds "nobody is asked for more" arg dontAsk; holds "nothing is kept" arg --no-session-persistence; holds "no skill is at hand" arg --disable-slash-commands
   holds "it is asked what is newly accepted" grep -q '"required":\[[^]]*"newly_accepts"' "$STUB/args"
   holds "it gets the change" grep -qxF '+the-change' "$STUB/brief"; holds "and the finish line" grep -qx ' *true' "$STUB/brief"
   holds "it does not work in the person's folder" test "$(cat "$STUB/cwd")" != "$PWD"
@@ -173,7 +186,7 @@ what_it_gets() {
 the_reviewers() {
   change named --reviewer fable:medium
   want 2 "one that was not approved" "$NEN" review --reviewer opus:max; spent "not approved" 0
-  local bad; for bad in fable fable: :low fable:huge "fable:low x" -x:low "a b:low"; do want 64 "begin refuses the reviewer $bad" "$NEN" begin spec.md --slice S1 --reviewer="$bad"; done
+  local bad; for bad in opusplan:low default:low "best[1m]:low" $'fable\x01:low' fable fable: :low fable:huge "fable:low x" -x:low "a b:low"; do want 64 "begin refuses the reviewer $bad" "$NEN" begin spec.md --slice S1 --reviewer="$bad"; done
   want 64 "and one named twice" "$NEN" begin spec.md --slice S1 --reviewer opus:low --reviewer opus:low
   change nobody; want 2 "nobody is approved" "$NEN" review
   printf 'reviewers = "fable:medium opus:low"\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
@@ -186,37 +199,40 @@ the_base() {
   local start
   change base --reviewer fable:medium --review-calls 5; start=$(git rev-parse main)
   want 0 "a review" "$NEN" review
-  git checkout -q main; echo other > other.txt; sed -i.bak 's/^1$/one/' base.txt; rm base.txt.bak; commit; git checkout -q work; git merge -q -m merge main
+  git checkout -q main; echo other > other.txt; sed -i.bak 's/^1$/one/' base.txt; rm base.txt.bak; commit; fetched; git checkout -q work; git merge -q -m merge main
   want 0 "the same change on a newer main" "$NEN" review; spent "only the base moved" 1; says "is not silent" "only the base moved"
   want 0 "read again" "$NEN" review --again; holds "what others did is not in it" test "$(grep -c '^+other' "$STUB/brief")" -eq 0
   sed -i.bak 's/^30$/thirty/' base.txt; rm base.txt.bak; commit; want 0 "a change of its own" "$NEN" review; spent "is read" 3
   holds "whole" grep -qxF '+the-change' "$STUB/brief"
-  git checkout -q main; sed -i.bak '1i zero' base.txt; rm base.txt.bak; commit; git checkout -q work; git rebase -q main
+  git checkout -q main; sed -i.bak '1i zero' base.txt; rm base.txt.bak; commit; fetched; git checkout -q work; git rebase -q main
   want 0 "a rebase" "$NEN" review; spent "a rebase that changes nothing" 3
   act 'verdict=unsound; says; ends'; sleep 1; want 1 "a red one" "$NEN" review --again
-  git checkout -q main; echo other >> other.txt; commit; git checkout -q work; git rebase -q main; want 1 "is red on a newer base" "$NEN" review
+  git checkout -q main; echo other >> other.txt; commit; fetched; git checkout -q work; git rebase -q main; want 1 "is red on a newer base" "$NEN" review
   act 'says; ends'; sleep 1; want 0 "and read again there" "$NEN" review --again; says "is not hidden" "was red before"; want 0 "the newest counts" "$NEN" review
 
   change place --reviewer fable:medium --review-calls 2; sed -i.bak '5s/same/off/' same.txt; rm same.txt.bak; commit; "$NEN" review >/dev/null 2>&1
   git reset -q --hard HEAD~1; sed -i.bak '25s/same/off/' same.txt; rm same.txt.bak; commit; want 0 "the same words in another place" "$NEN" review; spent "are another change" 2
-  git checkout -q main; echo x > x; commit; git checkout -q work; git rebase -q main; act 'exit 1'
+  git checkout -q main; echo x > x; commit; fetched; git checkout -q work; git rebase -q main; act 'exit 1'
   git reset -q --hard HEAD~1; sed -i.bak '15s/same/off/' same.txt; rm same.txt.bak; commit; want 2 "also on a newer base, where no call is left" "$NEN" review; says "it is named" "every approved call"
 
-  change lost --reviewer fable:medium --review-calls 2; "$NEN" review >/dev/null 2>&1; git checkout -q main; echo x > x; commit; git checkout -q work; git rebase -q main
+  change lost --reviewer fable:medium --review-calls 3; "$NEN" review >/dev/null 2>&1; git checkout -q main; echo x > x; commit; fetched; git checkout -q work; git rebase -q main
+  want 0 "read again on a newer base" "$NEN" review --again; holds "no record says that a call came to nothing" test "$(cat .git/nen/reviews/*.json | grep -c 'could not verify')" -eq 0
   act 'exit 1'; want 2 "a call that comes to nothing on a newer base" "$NEN" review --again; says "the base is said to have moved" "the base moved"
   want 0 "leaves the finished review" "$NEN" review; says "and is not hidden" "was could not verify before"
 
   change back --reviewer fable:medium --review-calls 2; start=$(git rev-parse main)
-  git checkout -q main; git commit -q --allow-empty -m empty; git checkout -q work; git rebase -q main; want 0 "from a newer base" "$NEN" review
-  git branch -q -f main "$start"; want 0 "and from an older one" "$NEN" review; spent "the base only moves forward" 2
+  git checkout -q main; git commit -q --allow-empty -m empty; fetched; git checkout -q work; git rebase -q main; want 0 "from a newer base" "$NEN" review
+  git branch -q -f main "$start"; fetched; want 0 "and from an older one" "$NEN" review; spent "the base only moves forward" 2
   git checkout -q -b lower main; echo lower > lower.txt; commit; git checkout -q -b upper; echo upper > upper.txt; commit
   "$NEN" begin spec.md --slice S1 --base lower --reviewer fable:medium >/dev/null; want 0 "a slice on another slice" "$NEN" review
   holds "is read from its approved base" test "$(grep -c '^+lower' "$STUB/brief")" -eq 0
 
   change inside --reviewer fable:medium --review-calls 3; echo later > later.txt; commit
   "$NEN" review >/dev/null 2>&1; holds "all of the slice is read, from the approved base" grep -qxF '+the-change' "$STUB/brief"
+  change ahead --reviewer fable:medium; git update-ref -d refs/remotes/origin/main; echo later > later.txt; commit; "$NEN" begin spec.md --slice S1 --base main --reviewer fable:medium >/dev/null
+  git branch -q -f main HEAD~1; want 0 "a local main on the slice's own commits" "$NEN" review; holds "hides none of them" grep -qxF '+the-change' "$STUB/brief"
   change onmain --reviewer fable:medium; git checkout -q main; git reset -q --hard "$(git rev-parse work)"
-  "$NEN" begin spec.md --slice S1 --base HEAD~1 --reviewer fable:medium >/dev/null; want 0 "a slice on the main branch itself" "$NEN" review; holds "is read from its approved base" grep -qxF '+the-change' "$STUB/brief"
+  "$NEN" begin spec.md --slice S1 --base HEAD~1 --reviewer fable:medium >/dev/null; git update-ref -d refs/remotes/origin/main; want 0 "a slice on the main branch itself" "$NEN" review; holds "is read from its approved base" grep -qxF '+the-change' "$STUB/brief"
 }
 
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }

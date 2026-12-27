@@ -58,8 +58,8 @@ the_approval() {
   repo dirtyspec 'true'; echo >> spec.md
   want 2 "begin refuses a spec with uncommitted changes" "$NEN" begin spec.md --slice S1
   repo staged 'true'; echo mine > mine.txt; git add mine.txt
-  want 0 "begin commits only the spec" "$NEN" begin spec.md --slice=S1 --reviewer fable:medium --reviewer=other:low --review-calls 3 --draft-pr
-  out=$(git log -1 --format=%B); says "the approval names each reviewer" "Nen-Reviewer: fable:medium"; says "and the second" "Nen-Reviewer: other:low"
+  want 0 "begin commits only the spec" "$NEN" begin spec.md --slice=S1 --reviewer fable:medium --reviewer=opus:low --review-calls 3 --draft-pr
+  out=$(git log -1 --format=%B); says "the approval names each reviewer" "Nen-Reviewer: fable:medium"; says "and the second" "Nen-Reviewer: opus:low"
   says "the approval names the calls" "Nen-Review-Calls: 3"; says "the approval names the draft PR" "Nen-Draft-PR: yes"
   holds "what was staged stays staged" test "$(git diff --cached --name-only)" = mine.txt
   touch other.txt; want 0 "check with something staged" "$NEN" check

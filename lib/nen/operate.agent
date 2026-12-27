@@ -108,6 +108,30 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     same.asides = list.concat(asides, [again]);
     return ok(same);
   }
+  const was = [Earlier(answer: old.record.answer, at: old.record.at, why: "")];
+  const failed = old.found && old.record.answer != "green";
+  const before = list.concat(old.record.before, if_(failed, was, []));
+  let record = Record(
+    key: key,
+    operation: job.action,
+    slice: nameOf(now.spec, now.slice),
+    answer: "could not verify",
+    at: time.iso(try time.now()),
+    commit: commit,
+    tree: tree,
+    base: now.base,
+    commands: now.commands,
+    prepare: config.prepare,
+    nen: nen,
+    results: [],
+    notes: ["it was started and did not finish"],
+    asides: asides,
+    before: before
+  );
+  // Filed before anything runs, so that one that was killed is not taken for one that nobody started.
+  if fresh && (failed || !old.found) {
+    try keep(r, record);
+  }
   let results: []Outcome = [];
   if fresh && config.prepare != "" {
     let first = try runLine(config.prepare, folder, now, config.limit);
@@ -130,29 +154,11 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     }
   }
   const title = "files changed while it ran, so the result belongs to no one state of them:";
-  const notes = list.concat(changes, told(title, moved));
   const doubt = if_(len(changes) + len(moved) > 0, ["could not verify"], []);
-  const answer = worst(list.concat(list.map(results, (one: Outcome) => one.answer), doubt));
-  const was = [Earlier(answer: old.record.answer, at: old.record.at, why: "")];
-  const failed = old.found && old.record.answer != "green";
-  const before = list.concat(old.record.before, if_(failed, was, []));
-  const record = Record(
-    key: key,
-    operation: job.action,
-    slice: nameOf(now.spec, now.slice),
-    answer: answer,
-    at: time.iso(try time.now()),
-    commit: commit,
-    tree: tree,
-    base: now.base,
-    commands: now.commands,
-    prepare: config.prepare,
-    nen: nen,
-    results: results,
-    notes: notes,
-    asides: asides,
-    before: before
-  );
+  record.results = results;
+  record.notes = list.concat(changes, told(title, moved));
+  record.answer = worst(list.concat(list.map(results, (one: Outcome) => one.answer), doubt));
+  record.at = time.iso(try time.now());
   try keep(r, record);
   return ok(record);
 }
@@ -222,6 +228,9 @@ fn work(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   if job.action == "spec new" {
     return newSpec(try open(job.cwd), option_(job, ""));
   }
+  if job.action == "hook" {
+    return hook(job);
+  }
   if job.action == "review" {
     return review(job);
   }
@@ -266,7 +275,7 @@ fn placed(asks: Job) -> Result<Job> @effects(env, fs, rng) {
     job.scratch = try scratchName();
   }
   // Read here, before anything catches a Ctrl-C, because a read cannot be stopped.
-  const from = option_(job, "--details");
+  const from = if_(job.action == "hook", "-", option_(job, "--details"));
   if from != "" {
     job.details = try fs.read(if_(from == "-", "/dev/stdin", from));
   }

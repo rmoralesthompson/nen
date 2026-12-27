@@ -205,6 +205,10 @@ fn writeNew(r: Repo, h: Handoff) -> Result<int> @effects(env, exec, fs, time) {
     const name = stem + if_(n == 1, "", "-" + str(n)) + ".md";
     if try fs.createExclusiveAt(folder, name, bytes.fromString(text)) {
       io.println("handoff/" + name);
+      const noted_ = owe(r, name, h);
+      if !noted_.ok {
+        io.eprintln("nen: nothing will check that your reply carries its kickoff: " + str(noted_.error));
+      }
       return ok(0);
     }
   }
@@ -281,16 +285,31 @@ fn facts(r: Repo) -> Result<[]string> @effects(env, exec) {
   return ok(list.concat(["Repository: " + try origin(r), "Written on: " + if_(branch.ok, "branch " + branch.value, "no branch") + ", " + state], if_(len(only) == 0, [], ["Only on this machine: " + list.join(only, " and ")])));
 }
 
-// The text for a fresh session. The lines around the handoff hold its digest, so nothing in it can end it early.
+fn greeting(h: Handoff) -> string {
+  return "Resume this work: " + strings.trim(h.title);
+}
+
+// The handoff between two lines that hold its digest, so nothing in it can end it early.
+fn framed(h: Handoff) -> string {
+  const mark = strings.substring(digest.sha256hex(bytes.fromString(h.view)), 0, 12);
+  return "--- handoff " + mark + " ---\n" + chomp(h.view) + "\n--- end of handoff " + mark + " ---";
+}
+
+// The text for a fresh session.
 fn kickoff(r: Repo, h: Handoff) -> Result<int> @effects(env, exec) {
   try refuse(
     list.contains(["Done", "Closed"], h.status),
     "handoff/" + h.name + " is " + h.status + ", so there is nothing to resume"
   );
   try fits(h.view);
-  const mark = strings.substring(digest.sha256hex(bytes.fromString(h.view)), 0, 12);
-  const intro = ["Resume this work: " + strings.trim(h.title), "", "In the checkout it was written in, read it with `nen handoff current handoff/" + h.name + "`.", "Git does not carry that file. Anywhere else, what stands between the two marked lines is all of it.", ""];
-  const lines = list.flatten([intro, try facts(r), ["", "--- handoff " + mark + " ---", chomp(h.view), "--- end of handoff " + mark + " ---"]]);
+  const intro = [
+    greeting(h),
+    "",
+    "In the checkout it was written in, read it with `nen handoff current handoff/" + h.name + "`.",
+    "Git does not carry that file. Anywhere else, what stands between the two marked lines is all of it.",
+    ""
+  ];
+  const lines = list.flatten([intro, try facts(r), ["", framed(h)]]);
   io.println(list.join(lines, "\n"));
   return ok(0);
 }

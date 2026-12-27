@@ -7,6 +7,8 @@ NEN=$ROOT/bin/nen
 SCRATCH=$(mktemp -d) || { echo "no scratch directory" >&2; exit 1; }
 SCRATCH=$(cd "$SCRATCH" && pwd -P) || exit 1
 export TMPDIR=$SCRATCH/tmp && mkdir "$TMPDIR" || exit 1
+# A session that runs these tests must not hear of the handoffs they write.
+unset CLAUDE_CODE_SESSION_ID; export XDG_STATE_HOME=$SCRATCH/state
 trap 'rm -rf "$SCRATCH"' EXIT
 checks=0 failures=0
 

@@ -111,6 +111,14 @@ fn verbs() -> []Verb {
       needs: []
     ),
     Verb(
+      name: "hook",
+      about: "answer an event of Claude Code, which its plugin gives on standard input",
+      usage: "",
+      takes: [],
+      flags: [],
+      needs: []
+    ),
+    Verb(
       name: "doctor",
       about: "say what this machine has and lacks",
       usage: "",

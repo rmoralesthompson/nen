@@ -71,7 +71,7 @@ Any other status is no answer: 141, for example, when the program reading Nen's 
 
 ### Review
 
-A reviewer is a model and an effort, such as `fable:medium`, that did not write the change. `nen review` needs the
+A reviewer is a model and an effort, such as `fable:medium`, that did not write the change. The model is `fable`, `opus`, `sonnet`, `haiku` or a full model id. `nen review` needs the
 [Claude Code](https://code.claude.com/docs) program, `claude`, signed in. It uses your account, so what it may spend is part of what you approve:
 `nen begin` takes `--reviewer` once for each, and `--review-calls` for all of them together. Without that number each gets one call.
 
@@ -79,9 +79,9 @@ A reviewer is a model and an effort, such as `fable:medium`, that did not write 
 - **It can only read**, in a fresh checkout, and it loads none of the hooks, settings or `CLAUDE.md` that the change may have written. Uncommitted work is not read, and is named.
 - **It always says what the change newly accepts**, beside what it found. A blocking finding is red, a minor one is only shown.
 - **No whole answer is no verdict:** a time limit, an error, a file it changed, or another model than the one asked for is 2.
-- **A finished review is kept** for that change, also when your branch takes in newer commits of the main branch and git puts the same change on them without a conflict.
+- **A finished review is kept** for that change, also when your branch takes in newer commits of the main branch, as last fetched, and git puts the same change on them without a conflict.
   Nen says so, because nobody has read what came in. What the main branch holds is never part of a review. `--again` spends another call, and what earlier reviews said stays in view.
-- **After the last call the answer is 2**, until a new `nen begin` approves more. A call that ended in an error and cost nothing is not counted. The
+- **After the last call the answer is 2**, until a new `nen begin` approves more. A call is not counted when the program says that it failed before any model spoke and cost nothing. A stopped one is. The
   count is kept in the clone, so a new clone starts from zero.
 - **Too many tokens** are reported and change no answer. A change of more than 500,000 bytes is not read: split it.
 

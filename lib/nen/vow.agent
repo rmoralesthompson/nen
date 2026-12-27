@@ -227,12 +227,12 @@ fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @eff
   try refuse(packed(commands) != trailer(message, "Nen-Finish"), "the approval " + strings.substring(commit, 0, 12) + " does not match the finish line in its own commit");
   const config = try settings((try show(r, commit, "nen.toml")).text);
   const calls = strings.parseInt(trailer(message, "Nen-Review-Calls"));
-  // The approval by what it says and the time that `begin` wrote in the spec, neither of which a rebase changes: it
-  // brings no new calls.
+  // The approval by what it is for and the time that `begin` wrote in the spec. Neither a rebase nor other words in its
+  // message change those, so they bring no new calls.
   const mark = list.filter(
     strings.lines(text),
     (line: string) => strings.hasPrefix(line, "**Approved** ")
   );
-  const grant = packed(list.concat(list.take(mark, 1), list.drop(strings.lines(message), 1)));
+  const grant = packed(list.concat(list.take(mark, 1), [about, trailer(message, "Nen-Branch")]));
   return ok(Approval(reviewers: trailers(message, "Nen-Reviewer"), calls: if_(calls.ok, calls.value, 0), grant: grant, spec: spec, slice: slice, base: trailer(message, "Nen-Base"), commands: commands, commit: commit, prepare: config.prepare, branch: trailer(message, "Nen-Branch")));
 }

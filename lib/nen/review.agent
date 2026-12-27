@@ -102,6 +102,9 @@ fn reviewers(asked: []string) -> Result<int> {
     const odd = model == "" || strings.hasPrefix(model, "-") || len(strings.fields(model)) != 1;
     try refuse(odd || strings.contains(asked[i], " ") || !list.contains(efforts(), effort), "a reviewer is MODEL:EFFORT, such as fable:medium, and not " + asked[i]);
     try visible(asked[i], "a reviewer");
+    const name = strings.split(model, "[")[0];
+    const family = list.contains(["fable", "opus", "sonnet", "haiku"], name);
+    try refuse(!family && only(name, "abcdefghijklmnopqrstuvwxyz"), name + " does not say which model has to answer: name fable, opus, sonnet, haiku or a full model id");
     try refuse(
       list.contains(list.take(asked, i), asked[i]),
       asked[i] + " is named twice"
@@ -150,10 +153,10 @@ fn isAncestor(r: Repo, old: string, new_: string) -> Result<bool> @effects(env, 
 }
 
 // Where the slice's own commits start: the approved base, or a later commit of the main branch that this branch has
-// taken in since. Never one of the slice's own commits, which would hide those before it.
+// taken in since. Only as last fetched: anyone here can move a local one onto the slice's own commits, and so hide them.
 fn movedBase(r: Repo, now: Approval) -> Result<string> @effects(env, exec) {
   const trunk = try mainOf(r);
-  if trunk == "" || trunk == now.branch {
+  if trunk == "" || try commitOf(r, "refs/remotes/" + trunk) == "" {
     return ok(now.base);
   }
   const shared = chomp((try ask(r.root, ["merge-base", trunk, "HEAD"])).out);
@@ -262,6 +265,7 @@ fn blocks(f: Finding) -> bool {
 fn understood(asks: Review, log: string) -> (Review, bool) {
   let it = asks;
   let results = 0;
+  let stated = false;
   let final = json.decode<Ending>("{}").value;
   let models = list.new<string>();
   for line in strings.split(log, "\n") {
@@ -281,6 +285,7 @@ fn understood(asks: Review, log: string) -> (Review, bool) {
       const end = json.decode<Ending>(line);
       results = results + if_(end.ok, 1, 2);
       final = end.value;
+      stated = strings.contains(line, "\"input_tokens\":") && strings.contains(line, "\"total_cost_usd\":");
     }
   }
   if results != 1 {
@@ -302,7 +307,7 @@ fn understood(asks: Review, log: string) -> (Review, bool) {
   const failed = final.is_error || final.subtype != "success";
   // `<synthetic>` is the program itself speaking, when no model did.
   const silent = len(list.filter(it.models, (m: string) => m != "<synthetic>")) == 0 && len(it.models) > 0;
-  const free = failed && silent && it.tokens + it.cached == 0 && final.total_cost_usd == 0.0;
+  const free = failed && silent && stated && it.tokens + it.cached == 0 && final.total_cost_usd == 0.0;
   if it.why != "" && !failed {
     return (it, false);
   }
@@ -320,6 +325,16 @@ fn understood(asks: Review, log: string) -> (Review, bool) {
     it.why = "nothing blocking, " + str(len(it.findings)) + " findings";
   }
   return (it, free);
+}
+
+// Files a review. One that came to nothing is added to a finished review of the same change, and does not replace it.
+fn keepReview(s: Subject, old: Filed, it: Review) -> Result<int> @effects(fs) {
+  let keeps = it;
+  if it.answer == "could not verify" && old.found {
+    keeps = old.review;
+    keeps.before = list.concat(keeps.before, [Earlier(answer: it.answer, at: it.at)]);
+  }
+  return fs.write(reviewsIn(s.repo) + "/" + keeps.key + ".json", json.encode(keeps) + "\n");
 }
 
 // One reviewer, from its lock to its record. An error is one that spent no call.
@@ -341,7 +356,11 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   const [model, effort] = named(reviewer);
   const version_ = try call(program(s.folder, ["claude", "--version"]), "claude");
   try refuse(version_.code != 0, "claude does not run: " + plain(version_.error));
-  const spent = try reserve(s, reviewer, 1);
+  const was = try standing(s, reviewer, false);
+  const taken = reserve(s, reviewer, 1);
+  if !taken.ok {
+    return err(str(taken.error) + if_(was.found, "; the last one, at " + was.review.at + ": " + was.review.why, ""));
+  }
   io.eprintln("▸ " + reviewer + " reads commit " + strings.substring(s.commit, 0, 12) + ", for at most " + str(s.config.reviewLimit) + " s");
   const log = s.logs + "/" + str(i) + ".jsonl";
   const args = strings.fields("--print --output-format stream-json --verbose --no-session-persistence --restricted --safe-mode --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --tools Read,Grep,Glob");
@@ -356,24 +375,14 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
     |> process.withGrace(5s)
     |> process.within(duration_(s.config.reviewLimit));
   const started = try time.now();
-  // This one variable outranks --effort.
-  const ran = process.runInheriting(c, list.concat(routing(), ["CLAUDE_CODE_EFFORT_LEVEL"]));
-  const took = try time.now() - started;
-  try refuse(ran.ok && ran.value.termination == "cancelled", "stopped");
-  const [ended, how] = if_(
-    ran.ok,
-    judged(ran.value, s.config.reviewLimit),
-    ("could not verify", "it did not start: " + str(ran.error))
-  );
-  const was = try standing(s, reviewer, false);
   const earlier = [Earlier(answer: was.review.answer, at: was.review.at)];
   const blank_ = Review(
     key: key,
     reviewer: reviewer,
     slice: nameOf(s.now.spec, s.now.slice),
     answer: "could not verify",
-    why: if_(ended == "green", "", how),
-    at: time.iso(try time.now()),
+    why: "it was stopped before it answered",
+    at: time.iso(started),
     commit: s.commit,
     tree: s.tree,
     base: s.base,
@@ -384,7 +393,7 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
     tokens: 0,
     cached: 0,
     cost: 0.0,
-    seconds: took,
+    seconds: 0,
     program: plain(version_.out),
     notes: [],
     before: list.concat(
@@ -392,8 +401,23 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
       if_(was.found && was.review.answer != "green", earlier, [])
     )
   );
+  // Filed before the call, so that one which is stopped is seen to have been made.
+  try keepReview(s, old, blank_);
+  // This one variable outranks --effort.
+  const ran = process.runInheriting(c, list.concat(routing(), ["CLAUDE_CODE_EFFORT_LEVEL"]));
+  const took = try time.now() - started;
+  try refuse(ran.ok && ran.value.termination == "cancelled", "stopped");
+  const [ended, how] = if_(
+    ran.ok,
+    judged(ran.value, s.config.reviewLimit),
+    ("could not verify", "it did not start: " + str(ran.error))
+  );
+  let asks = blank_;
+  asks.why = if_(ended == "green", "", how);
+  asks.at = time.iso(try time.now());
+  asks.seconds = took;
   const text = fs.read(log);
-  let [it, free] = understood(blank_, if_(text.ok, text.value, ""));
+  let [it, free] = understood(asks, if_(text.ok, text.value, ""));
   const left = try git(s.folder, ["--no-optional-locks", "status", "--porcelain", "--ignored"]);
   if left != "" {
     it.answer = "could not verify";
@@ -402,15 +426,9 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   if it.tokens > s.config.reviewTokens {
     it.notes = ["it used " + str(it.tokens) + " tokens, over the limit of " + str(s.config.reviewTokens) + ", which changes no answer"];
   }
-  // A call that came to nothing is added to a finished review of the same change, and does not replace it.
-  let keeps = it;
-  if it.answer == "could not verify" && old.found {
-    keeps = old.review;
-    keeps.before = list.concat(keeps.before, [Earlier(answer: it.answer, at: it.at)]);
-  }
-  try fs.write(reviewsIn(s.repo) + "/" + keeps.key + ".json", json.encode(keeps) + "\n");
+  try keepReview(s, old, it);
   if free {
-    try fs.remove(spent);
+    try fs.remove(taken.value);
   }
   try fs.closeRoot(folder);
   return ok(it);

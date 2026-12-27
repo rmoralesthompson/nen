@@ -94,7 +94,8 @@ context_caps() {
   echo 'context_soft = "325001"' > nen.toml; tell PostToolUse mine "$log"; holds "a soft cap above the hard one does not read" test $? -eq 2
   rm nen.toml; mkdir "$SCRATCH/plain"; cd "$SCRATCH/plain" || exit 1; tell PostToolUse plain "$log"; says "outside a repository the defaults hold" 250000
   echo '{"type":"assistant","message":{"model":"claude-opus-5-6","tokens":7}}' > "$log"; tell UserPromptSubmit s "$log"; holds "a transcript of another form" test $? -eq 2; says "is not taken for a short one" "not watched"
-  tell SessionStart s "$log"; holds "an event that nobody asked about" test $? -eq 2
+  : > "$log"; spoke 15 '{"message":{"model":"<synthetic>","usage":{"input_tokens":0}}}'; tell UserPromptSubmit s "$log"; holds "one without any answer of a model yet" test $? -eq 0; quiet "is no doubt"
+  spoke 5; tell SessionStart s "$log"; holds "an event that nobody asked about" test $? -eq 2
   out=$(echo '[]' | "$NEN" hook 2>&1); holds "no event at all" test $? -eq 2
   out=$(event PostToolUse s "$log" | env -u HOME -u XDG_STATE_HOME "$NEN" hook 2>&1); holds "no place for a state" test $? -eq 2
 }

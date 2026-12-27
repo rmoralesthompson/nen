@@ -84,23 +84,17 @@ fn session(id: string) -> Result<(string, Session)> @effects(env, fs) {
   return ok((path, old.value));
 }
 
-fn sameOwed(a: Owed, root: string, name: string) -> bool {
-  return a.root == root && a.name == name;
-}
-
-// Notes that the session which wrote this handoff has its kickoff to show, and no longer that of the one it follows.
+// Notes that the session which wrote this handoff has its kickoff to show.
 fn owe(r: Repo, name: string, h: Handoff) -> Result<int> @effects(env, fs) {
   const id = try plainly(try variable("CLAUDE_CODE_SESSION_ID"));
   if id == "" {
     return ok(0);
   }
   const [path, was] = try session(id);
-  const old = strings.split(h.follows, " ")[0];
-  const rest = list.filter(was.owed, (one: Owed) => !sameOwed(one, r.root, old));
   const now = list.take([Owed(root: r.root, name: name)], if_(h.status == "Done", 0, 1));
   return fs.write(
     path,
-    json.encode(Session(level: was.level, owed: list.concat(rest, now)))
+    json.encode(Session(level: was.level, owed: list.concat(was.owed, now)))
   );
 }
 

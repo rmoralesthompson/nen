@@ -116,7 +116,7 @@ refusals() {
   slice stranger true; mode stranger; want 2 "an origin that is not what GitHub shows under its name" "$NEN" draft; holds "gets nothing pushed" test -z "$(pushed)"
   slice bare true; git --git-dir "$HUB/origin.git" update-ref -d refs/heads/main; want 2 "an origin without any branch" "$NEN" draft; says "it says so" "no main branch yet"; holds "does not get this one as its first" test -z "$(pushed)"
   slice asking true; mkdir "$SCRATCH/asks"; printf '#!/bin/sh\n[ "$1" != ls-remote ] || echo "${GIT_TERMINAL_PROMPT-unset}" >> "$HUB/prompt"\nexec %s "$@"\n' "$(type -P git)" > "$SCRATCH/asks/git"; chmod +x "$SCRATCH/asks/git"
-  PATH="$SCRATCH/asks:$PATH" "$NEN" draft >/dev/null 2>&1; holds "git may not ask for a password before the push" test "$(sort -u "$HUB/prompt")" = 0
+  PATH="$SCRATCH/asks:$PATH" env -u GIT_TERMINAL_PROMPT "$NEN" draft >/dev/null 2>&1; holds "git may not ask for a password before the push" test "$(sort -u "$HUB/prompt")" = 0
   slice down true; "$NEN" ready >/dev/null 2>&1; mode down; want 2 "GitHub takes nothing" "$NEN" draft; says "it says why" "Bad Gateway"
   mode nostatus; want 0 "no commit status" "$NEN" draft; says "is said" "no commit status"
   mode pending; want 0 "another status than was sent" "$NEN" draft; says "is said" "no commit status"

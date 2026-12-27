@@ -114,6 +114,16 @@ fn readyProof(job: Job, r: Repo, now: Approval, commit: string) -> Result<Proof>
     const was = kept.record;
     const ran = list.map(was.results, (one: Outcome) => "- " + symbol(one.answer) + " " + code(one.command) + ": " + one.why + ", " + str(one.seconds) + " s");
     const lines = list.flatten([ran, noted(was.notes), earlierOf(was.before, "this commit")]);
+    // The same run may have been approved on another branch, and not on this one.
+    const spec = try show(r, commit, now.spec);
+    const changes = unapproved(
+      now,
+      if_(spec.there, ok(spec.text), err("the spec is gone")),
+      config.value.prepare
+    );
+    if was.answer == "green" && len(changes) > 0 {
+      return ok(Proof(name: "`nen ready`", answer: "could not verify", about: "in a fresh checkout of `" + short(commit) + "`, at " + was.at, lines: list.concat(lines, noted(changes))));
+    }
     return ok(Proof(name: "`nen ready`", answer: was.answer, about: "in a fresh checkout of `" + short(commit) + "`, at " + was.at, lines: lines));
   }
   let newest = Earlier(answer: "", at: "", why: "");
@@ -228,7 +238,7 @@ fn hub(r: Repo, args: []string, input: string) -> Result<string> @effects(env, e
     |> process.withInput(bytes.fromString(input));
   const said = try callWithin(c, "gh", 60s);
   const why = if_(said.error == "", said.out, said.error);
-  try refuse(said.code != 0 || said.full, "GitHub did not take " + list.join(list.take(args, 3), " ") + ": " + strings.substring(plain(why), 0, 300));
+  try refuse(said.code != 0, "GitHub did not take " + list.join(list.take(args, 3), " ") + ": " + strings.substring(plain(why), 0, 300));
   return ok(said.out);
 }
 
@@ -251,7 +261,7 @@ fn pullsOf(r: Repo, name: string, branch: string) -> Result<[]Pull> @effects(env
     ""
   );
   const all_ = try json.decode<[]Pull>(text);
-  return ok(list.filter(all_, (p: Pull) => p.head.ref == branch && strings.toLower(p.head.repo.full_name) == strings.toLower(name)));
+  return ok(list.filter(all_, (p: Pull) => p.head.ref == branch && p.head.repo.full_name == name));
 }
 
 // A status on the commit, which a rule of the repository can ask for before a merge. Only green is a success.
@@ -283,6 +293,13 @@ fn draft(job: Job) -> Result<int> @effects(env, exec, fs) {
   const name = home.full_name;
   try refuse(name == "" || home.default_branch == "", "GitHub did not say which repository this is");
   try refuse(now.branch == home.default_branch, now.branch + " is the main branch, which a person merges into");
+  // Asked of the place that gets the push, which need not be the one that `gh` knows by this name.
+  const target = try git(r.root, ["remote", "get-url", "--push", "origin"]);
+  const main_ = try git(r.root, ["ls-remote", "--symref", target, "HEAD"]);
+  try refuse(
+    strings.hasPrefix(main_, "ref: refs/heads/" + now.branch + "\t"),
+    now.branch + " is the main branch of " + target
+  );
   const pulls = try pullsOf(r, name, now.branch);
   try refuse(len(pulls) > 1, "this branch has more than one open pull request: " + list.join(list.map(pulls, (p: Pull) => "#" + str(p.number)), ", "));
   let title = option_(job, "--title");

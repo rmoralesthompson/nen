@@ -27,12 +27,13 @@ def stored(text):
     if "crlf" in mode: text = text.replace("\n", "\r\n")
     if "cut" in mode: text = text[:-40]
     return text
-def shown(p): return {**p, "head": {"ref": p["head"], "sha": head(p["head"]), "repo": {"full_name": p.get("from", "o/r")}}}
+# GitHub sends null for a text that is empty, and for a repository that is gone.
+def shown(p): return {**p, "body": p["body"] or None, "state": "closed" if "closes" in mode and what != "/pulls" else p["state"], "head": {"ref": p["head"], "sha": head(p["head"]), "repo": None if p.get("from") == "gone/r" else {"full_name": p.get("from", "o/r")}}}
 def save(): json.dump(db, open(hub + "/state", "w"))
 what = path.removeprefix("repos/o/r")
 if not path.startswith("repos/o/r"): fail(404, "Not Found")
 if "down" in mode and method != "GET": fail(502, "Bad Gateway")
-if what == "": out = {"full_name": "o/r", "default_branch": "work" if "default" in mode else "main"}
+if what == "": out = {"full_name": "" if "nameless" in mode else "o/r", "default_branch": "work" if "default" in mode else "main"}
 elif what == "/commits": out = [{"sha": "0" * 40 if "elsewhere" in mode else head(fields["sha"])}]
 elif what == "/pulls" and method == "GET":
     out = [shown(p) for p in db["pulls"] if p["state"] == fields["state"] and ("all" in mode or fields["head"] == p.get("from", "o/r").split("/")[0] + ":" + p["head"])]
@@ -46,7 +47,7 @@ elif what.startswith("/pulls/"):
     out = shown(p)
 elif what.startswith("/statuses/"):
     if "nostatus" in mode: fail(403, "Resource not accessible by integration")
-    db["statuses"].setdefault(what[10:], []).append([fields["context"], fields["state"]]); save(); out = fields
+    db["statuses"].setdefault(what[10:], []).append([fields["context"], fields["state"]]); save(); out = {**fields, "state": "pending"} if "pending" in mode else fields
 else: fail(404, "Not Found")
 print(json.dumps(out))
 STUB
@@ -145,6 +146,9 @@ red_answers() {
   slice lucky 'test -n "${LUCKY:-}"'; "$NEN" ready >/dev/null 2>&1; LUCKY=1 "$NEN" ready >/dev/null 2>&1; want 0 "red, then green" "$NEN" draft; body; has "tells the red one" "was **red** before"
   "$NEN" ready --again >/dev/null 2>&1; want 1 "green, then red" "$NEN" draft
   slice changed true; echo 'prepare = "true"' > nen.toml; commit; "$NEN" ready >/dev/null 2>&1; want 2 "a prepare that nobody approved" "$NEN" draft; body; has "is said" "prepare changed"
+  slice copied true; echo 'prepare = "true"' > nen.toml; commit; "$NEN" begin spec.md --slice S1 --draft-pr >/dev/null
+  message=$(git log -1 --format=%B | sed 's/^Nen-Branch: .*/Nen-Branch: work-2/'); git commit -q --amend -m "$message"; git checkout -q -b work-2; want 0 "green on another branch" "$NEN" ready; git checkout -q work
+  want 2 "which approved a prepare that this one did not" "$NEN" ready; git checkout -q work-2; "$NEN" ready --again >/dev/null 2>&1; git checkout -q work; want 2 "is not green here" "$NEN" draft; body; has "and it says why" "prepare changed"
   slice settings true; echo 'prepair = "true"' > nen.toml; commit; "$NEN" ready >/dev/null 2>&1; want 2 "settings that do not read" "$NEN" draft; body; has "leave no record" "no record"
   slice machine true; mkdir "$SCRATCH/arch"; printf '#!/bin/sh\necho Other machine\n' > "$SCRATCH/arch/uname"; chmod +x "$SCRATCH/arch/uname"; PATH="$SCRATCH/arch:$PATH" "$NEN" ready >/dev/null 2>&1
   want 2 "green on another kind of machine" "$NEN" draft; body; has "is named and does not count" "this commit too, but"
@@ -171,9 +175,9 @@ one_pull_request() {
 import json, os
 f = os.environ["HUB"] + "/state"; db = json.load(open(f)); one = db["pulls"][0]
 one["draft"] = False
-db["pulls"] = [one, {**one, "number": 2, "head": "other", "body": "theirs"}, {**one, "number": 3, "from": "x/r", "body": "theirs"}]; json.dump(db, open(f, "w"))
+db["pulls"] = [one, {**one, "number": 2, "head": "other", "body": "theirs"}, {**one, "number": 3, "from": "x/r", "body": "theirs"}, {**one, "number": 4, "from": "gone/r", "body": "theirs"}]; json.dump(db, open(f, "w"))
 P
-  mode all; want 0 "beside those of others, all of which GitHub shows" "$NEN" draft; holds "touches none of them" test "$(of '[q["body"] for q in db["pulls"][1:]]')" = "['theirs', 'theirs']"; says "and says that it is no draft" "no draft"
+  mode all; want 0 "beside those of others, all of which GitHub shows" "$NEN" draft; holds "touches none of them" test "$(of '[q["body"] for q in db["pulls"][1:]]')" = "['theirs', 'theirs', 'theirs']"; says "and says that it is no draft" "no draft"
   python3 - <<'P'
 import json, os
 f = os.environ["HUB"] + "/state"; db = json.load(open(f)); db["pulls"][1].update(head="work"); json.dump(db, open(f, "w"))
@@ -183,18 +187,22 @@ P
 import json, os
 f = os.environ["HUB"] + "/state"; db = json.load(open(f)); db["pulls"][0]["state"] = db["pulls"][1]["state"] = "closed"; json.dump(db, open(f, "w"))
 P
-  want 0 "after a closed one" "$NEN" draft; holds "a new draft" test "$(of 'p["number"], p["draft"]')" = "(4, True)"; holds "is named after the spec" test "$(of 'p["title"]')" = "S1: A spec"
+  want 0 "after a closed one" "$NEN" draft; holds "a new draft" test "$(of 'p["number"], p["draft"]')" = "(5, True)"; holds "is named after the spec" test "$(of 'p["title"]')" = "S1: A spec"
 }
 
 refusals() {
   slice unasked true; "$NEN" begin spec.md --slice S1 >/dev/null; want 2 "a draft PR that nobody approved" "$NEN" draft; holds "asks GitHub nothing" test ! -e "$HUB/calls"; holds "and pushes nothing" test -z "$(pushed)"
   slice onmain true; mode default; want 2 "the main branch" "$NEN" draft; holds "is not pushed" test -z "$(pushed)"; holds "nor written to" test "$(writes)" -eq 0
+  slice theirs true; git push -q origin main:work; git --git-dir "$HUB/origin.git" symbolic-ref HEAD refs/heads/work; want 2 "the main branch of where it is pushed, whatever GitHub shows" "$NEN" draft; holds "is not pushed either" test "$(pushed)" = "$(git rev-parse main)"
   slice elsewhere true; mode elsewhere; want 2 "GitHub shows another commit than the one pushed" "$NEN" draft; holds "gets no evidence" test "$(writes)" -eq 0
   slice down true; "$NEN" ready >/dev/null 2>&1; mode down; want 2 "GitHub takes nothing" "$NEN" draft; says "it says why" "Bad Gateway"
   mode nostatus; want 0 "no commit status" "$NEN" draft; says "is said" "no commit status"
+  mode pending; want 0 "another status than was sent" "$NEN" draft; says "is said" "no commit status"
+  mode closes; want 2 "a pull request that was closed meanwhile" "$NEN" draft; mode nameless; want 2 "a repository without a name" "$NEN" draft; says "it says so" "which repository"
+  mode; want 2 "a title of two lines" "$NEN" draft --title $'a\nb'
   slice behind true; "$NEN" draft >/dev/null 2>&1; git push -q --force origin main:work; git --git-dir "$HUB/origin.git" update-ref refs/heads/work "$(git commit-tree -m theirs -p main "main^{tree}" | tee "$HUB/theirs"; git push -q --force origin "$(cat "$HUB/theirs"):refs/heads/work")"
   want 2 "a branch where somebody else pushed" "$NEN" draft; holds "is not forced" test "$(pushed)" = "$(cat "$HUB/theirs")"
-  slice foreign true; git remote set-url origin https://github.com/not/there.git; want 2 "a repository that GitHub does not show" "$NEN" draft; git remote remove origin; want 2 "no origin" "$NEN" draft
+  slice foreign true; git remote set-url origin https://github.com/not/there.git; want 2 "a repository that GitHub does not show" "$NEN" draft; git remote remove origin; want 2 "no origin" "$NEN" draft; git remote add origin here; want 2 "an origin that is a word" "$NEN" draft; says "it says so" "does not name"
   slice missing true; mkdir "$SCRATCH/few"; for tool in bash git env uname sed; do ln -s "$(type -P $tool)" "$SCRATCH/few/$tool"; done
   want 2 "no gh here" env PATH="$SCRATCH/few" "$NEN" draft; want 0 "doctor names it" env PATH="$SCRATCH/few" "$NEN" doctor; says "and goes on" "gh is missing"
   local bad; for bad in "draft x" "draft --title" "draft --json" "draft --details"; do want 64 "wrong usage: $bad" "$NEN" $bad; done

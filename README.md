@@ -100,7 +100,8 @@ for the branch, into the repository's default branch. It runs nothing: it shows 
 - **Uncommitted files** are named on your terminal, never on the PR.
 - **It never forces a push**, never pushes the default branch, and never turns a PR that a person marked as ready back into a draft.
 - **It also sets a commit status**, `nen`: `success` for green only. A rule on GitHub that requires it would refuse a merge without evidence, since a
-  new commit has no status. Anybody who may write to the repository can set one too. Where GitHub does not take it, Nen says so and the answer stays.
+  new commit has no status. Anybody who may write to the repository can set one too. Where GitHub does not take it, Nen says so and the answer stays. Claude Code
+  cloud sessions may not set one, and nobody has tried such a rule yet.
 
 ### Specs
 

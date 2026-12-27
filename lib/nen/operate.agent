@@ -20,6 +20,16 @@ fn indented(lines: []string, before: string) -> []string {
   return list.map(lines, (line: string) => "  " + before + line);
 }
 
+// Notes on what `ready` would run that is not what was approved.
+fn unapproved(now: Approval, text: Result<string>, prepare: string) -> []string @effects(env, exec) {
+  const title = "prepare changed since it was approved, so this cannot be green";
+  const both = ["approved: " + shown(now.prepare), "now: " + shown(prepare)];
+  return list.concat(
+    differences(now, text),
+    if_(prepare == now.prepare, [], told(title, both))
+  );
+}
+
 // Notes on a finish line that is no longer the approved one.
 fn differences(now: Approval, text: Result<string>) -> []string @effects(env, exec) {
   let lines = ["nothing: the spec is gone"];
@@ -80,14 +90,10 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
     tree = try snapshot(r, job.scratch);
   }
   const config = try load(folder);
-  let changes = differences(now, fs.read(folder + "/" + now.spec));
+  const text = fs.read(folder + "/" + now.spec);
+  const changes = if_(fresh, unapproved(now, text, config.prepare), differences(now, text));
   let asides = othersIn(vow);
   if fresh {
-    if config.prepare != now.prepare {
-      const title = "prepare changed since it was approved, so this cannot be green";
-      const both = ["approved: " + shown(now.prepare), "now: " + shown(config.prepare)];
-      changes = list.concat(changes, told(title, both));
-    }
     const missing = if_(config.prepare == "", try submodules(r, commit), []);
     try refuse(len(missing) > 0, "a fresh checkout has no submodules (" + list.join(missing, ", ") + "): approve a prepare in nen.toml, such as \"git submodule update --init\"");
     const untested = told("not tested, because it is not committed:", try dirty(r, ""));

@@ -67,6 +67,11 @@ the_approval() {
   repo refused 'true'; before=$(git rev-parse HEAD); printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit
   want 2 "an approval that git does not take" "$NEN" begin spec.md --slice S1
   holds "leaves the spec as it was" test -z "$(git status --porcelain)" -a "$(git rev-parse HEAD)" = "$before"
+  repo helped 'true'; printf '#!/bin/sh\nsleep 3 &\n' > .git/hooks/post-commit; chmod +x .git/hooks/post-commit
+  want 0 "a hook that leaves something running does not undo an approval" "$NEN" begin spec.md --slice S1
+  holds "and the tree is clean" test -z "$(git status --porcelain)"
+  repo badconfig 'true'; printf 'prepair = "x"\n' > nen.toml; commit; want 2 "begin refuses settings that do not read" "$NEN" begin spec.md --slice S1
+  holds "and approves nothing" test "$(git log --format=%s | grep -c '^nen: approve')" -eq 1
   repo forged 'true'
   message=$(git log -1 --format=%B | sed 's/^Nen-Finish: .*/Nen-Finish: 0000/')
   git commit -q --amend -m "$message"
@@ -116,6 +121,9 @@ the_finish_line() {
   try two-sections $'## Done is\n\nS1:\n\n```sh\ntrue\n```\n\n## Done is\n\nS1:\n\n```sh\nfalse\n```'
   try empty-second-section $'## Done is\n\nS1:\n\n```sh\ntrue\n```\n\n## Done is\n\nS1: see above'
   try not-shell $'## Done is\n\nS1:\n\n```sh\necho "open\n```'
+  try hidden-after-cr $'## Done is\n\nS1:\n\n```sh\ntrue #\rfalse\n```'
+  try hidden-after-u2028 $'## Done is\n\nS1:\n\n```sh\ntrue #\xe2\x80\xa8false\n```'
+  try hidden-by-escape $'## Done is\n\nS1:\n\n```sh\ntrue \e[8m\n```'
   try continued $'## Done is\n\nS1:\n\n```sh\ntrue \\\n  false\n```'
   printf '## Done is\n\n```sh\ntrue\n```\n' > one.md; git add -A; git commit -q -m one
   want 0 "a spec with one block needs no slice" "$NEN" begin one.md
@@ -172,11 +180,22 @@ the_fresh_checkout() {
   repo others 'true'; git worktree add -q --detach "$SCRATCH/theirs"; mv "$SCRATCH/theirs" "$SCRATCH/moved"
   want 0 "ready beside somebody's unreachable worktree" "$NEN" ready
   holds "leaves that one alone" test "$(checkouts)" -eq 2
-  git worktree add -q -b work-b "$SCRATCH/linked"; mkdir "$TMPDIR/nen-ready-1"; git worktree add -q --detach "$TMPDIR/nen-ready-1/linked" 2>/dev/null
+  git worktree add -q -b work-b "$SCRATCH/linked"; mkdir "$TMPDIR/nen-ready-1"; touch "$TMPDIR/nen-ready-1/lock"; git worktree add -q --detach "$TMPDIR/nen-ready-1/linked" 2>/dev/null
   want 0 "ready after a killed run in another worktree" "$NEN" ready
   holds "clears that run's checkout, whatever its name" test "$(checkouts)" -eq 3
   git worktree add -q --detach "$TMPDIR/nen-ready-2/linked"; rm -rf "$TMPDIR/nen-ready-2"; want 0 "ready after one whose files are gone" "$NEN" ready --again
   holds "forgets that one too" test "$(checkouts)" -eq 3
+  git worktree add -q --detach "$TMPDIR/nen-ready-for-review/app"; echo mine > "$TMPDIR/nen-ready-for-review/note"
+  git worktree add -q --detach "$SCRATCH/place/app"; touch "$SCRATCH/place/lock"
+  want 0 "ready beside a person's folder with such a name" "$NEN" ready --again
+  holds "does not touch it" test -f "$TMPDIR/nen-ready-for-review/note" -a -f "$TMPDIR/nen-ready-for-review/app/spec.md"
+  holds "nor another folder with a lock in it" test -f "$SCRATCH/place/lock" -a -f "$SCRATCH/place/app/spec.md"
+  repo private-place 'ls -ld .. | grep "^drwx------"'; want 0 "nobody else can look into the checkout" "$NEN" ready
+  repo uneven 'true'; printf 'a\r\n' > crlf.txt; commit; printf '* text\n' > .gitattributes; git add .gitattributes; git commit -q -m attributes
+  want 2 "a checkout that is not what was committed" "$NEN" ready; says "it says so" "not what was committed"
+  repo twobranches 'true'; git checkout -q -b work-2; printf 'prepare = "true"\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
+  want 0 "green on one branch" "$NEN" ready; git branch -f work; git checkout -q work
+  want 2 "is not green on another that approved another prepare" "$NEN" ready; says "it says why" "prepare changed"
   repo names 'true'; touch "$(printf 'odd\377name')"
   want 0 "a file name that is not text" env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 "$NEN" ready
 }
@@ -234,7 +253,7 @@ stopping() {
   start; kill -KILL $pid; wait $pid 2>/dev/null; sleep 1
   if pgrep -f "^sleep 32.$$\$" >/dev/null; then fail "a killed ready left its command running"; pkill -f "^sleep 32.$$\$"; else pass; fi
   printf 'limit = "1s"\n' > nen.toml; commit
-  want 2 "ready after one that was killed outright" "$NEN" ready
+  mkdir "$TMPDIR/nen-ready-9"; touch "$TMPDIR/nen-ready-9/lock"; want 2 "ready after one that was killed outright" "$NEN" ready
   holds "the next run clears a killed one's checkout" test "$(checkouts)" -eq 1
   holds "and its files" test -z "$(ls -A "$TMPDIR")"
 }
@@ -244,9 +263,9 @@ the_environment() {
   want 0 "GIT_DIR from a hook does not redirect nen" env GIT_DIR="$SCRATCH/elsewhere/.git" GIT_INDEX_FILE=/nowhere "$NEN" ready
   mkdir -p sub; cd sub; want 0 "it works from a subdirectory" "$NEN" check
   cd "$SCRATCH"; want 2 "outside a repository" "$NEN" check; says "outside a repository" "not a git working tree"
-  cd "$SCRATCH/hook"; mkdir relative; want 2 "a TMPDIR that is no absolute path" env TMPDIR=relative "$NEN" check; says "it says so" "TMPDIR"; cd "$SCRATCH"
+  cd "$SCRATCH/hook"; mkdir relative; want 64 "wrong usage comes first" env TMPDIR=relative "$NEN" frobnicate; want 0 "doctor needs no TMPDIR" env TMPDIR=relative "$NEN" doctor; want 2 "a TMPDIR that is no absolute path" env TMPDIR=relative "$NEN" check; says "it says so" "TMPDIR"; cd "$SCRATCH"
   want 64 "no command" "$NEN"; want 64 "an unknown command" "$NEN" frobnicate; want 64 "an unknown option" "$NEN" check --nope
-  for bad in "begin" "begin a b" "begin a --slice" "begin a --review-calls some" "begin a --json" "check extra" "check --json=yes" "ready --draft-pr" "doctor --json"; do want 64 "wrong usage: $bad" "$NEN" $bad; done
+  for bad in "begin" "begin a b" "begin a --slice" "begin a --review-calls some" "begin a --json" "check extra" "check --json=yes" "check --slice=x" "doctor --slice=x" "ready --draft-pr" "doctor --json"; do want 64 "wrong usage: $bad" "$NEN" $bad; done
   want 0 "help" "$NEN" --help; want 0 "help for one command" "$NEN" check --help; says "help for one command" "--again"
   want 0 "doctor" "$NEN" doctor; says "doctor names what it looked at" "git"
   mkdir "$SCRATCH/bare" && ln -s "$(type -P bash)" "$SCRATCH/bare/bash"
@@ -257,8 +276,10 @@ the_environment() {
   local broken=$SCRATCH/broken; mkdir "$broken"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$broken/"
   sed -i.bak 's/const code = answer();/const code = answer(); const crash = sys.args()[len(sys.args())];/' "$broken/lib/main.agent"
   want 2 "a crash in nen itself is never red" "$broken/bin/nen" commands; says "it did crash" "out of range"
-  echo 'nonsense' >> "$broken/lib/nen/cli.agent"
+  touch -r "$broken/lib/nen/cli.agent" "$SCRATCH/date"; echo 'nonsense' >> "$broken/lib/nen/cli.agent"; touch -r "$SCRATCH/date" "$broken/lib/nen/cli.agent"
   want 2 "a nen that does not build is never red" "$broken/bin/nen" commands; says "it says so" "does not build"
+  local bad=$SCRATCH/unrunnable; mkdir "$bad"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$bad/"; "$bad/bin/nen" commands >/dev/null; echo '#!/nowhere/sh' > "$bad/.build/nen"; chmod +x "$bad/.build/nen"
+  want 2 "a build that cannot be run is never red" "$bad/bin/nen" commands
   want 2 "nor one without a compiler" env NEN_AGS= PATH="$SCRATCH/bare" "$broken/bin/nen" commands; says "it names the compiler" "ags"
 }
 
@@ -273,7 +294,7 @@ gaps() {
   repo own 'true'
   want 0 "a red-looking refusal of the runtime is not nen's" env AGS_RECORD=/nowhere/x "$NEN" ready
   want 2 "nor is an answer it did not give" env AGS_DRYRUN=1 AGS_REPLAY=/dev/null "$NEN" begin nothing.md
-  "$NEN" ready --again > /dev/full 2>&1; holds "a full disk under its output is not red" test $? -ne 1
+  "$NEN" ready --again > /dev/full 2>&1; holds "a full disk under its output changes no answer" test $? -eq 0
   repo recorder 'test -z "${AGS_RECORD:-}"' 'test "$AGS_LLM" = kept'
   want 0 "commands get the other variables" env AGS_RECORD=/nowhere/x AGS_LLM=kept "$NEN" ready
 

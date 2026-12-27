@@ -9,25 +9,17 @@ import sys;
 
 fn answer() -> Result<int> @effects(env, exec, fs, rng, signal, time) {
   const args = sys.args();
-  const cwd = try fs.realpath(".");
-  const job = nen.parsed(list.drop(args, 1), args[0], cwd, try nen.scratchName());
+  const job = nen.parsed(list.drop(args, 1), args[0]);
   if !job.ok {
     io.eprintln(nen.help("") + "\nnen: " + str(job.error));
     return ok(64);
   }
   const action = job.value.action;
   if action == "commands" || strings.hasPrefix(action, "help") {
-    io.println(nen.help(strings.trim(strings.trimPrefix(if_(action == "commands", "", action), "help"))));
+    io.println(nen.help(strings.trim(strings.trimPrefix(nen.if_(action == "commands", "", action), "help"))));
     return ok(0);
   }
   return nen.supervised(job.value);
-}
-
-fn if_(yes: bool, a: string, b: string) -> string {
-  if yes {
-    return a;
-  }
-  return b;
 }
 
 fn main() -> u8 @effects(env, exec, fs, rng, signal, time) {

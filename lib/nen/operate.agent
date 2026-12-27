@@ -61,9 +61,7 @@ fn shown(command: string) -> string {
 fn operate(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   const r = try open(job.cwd);
   const vow = try current(r);
-  if job.action == "ready" {
-    try sweep(r);
-  }
+  try sweep(r, parent(job.scratch));
   try claim(job.scratch);
   const record = judge(job, r, vow);
   const cleaned = clean(r, checkoutIn(r, job.scratch));
@@ -131,10 +129,8 @@ fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, 
   const doubt = if_(len(changes) + len(moved) > 0, ["could not verify"], []);
   const answer = worst(list.concat(list.map(results, (one: Outcome) => one.answer), doubt));
   const was = [Earlier(answer: old.record.answer, at: old.record.at)];
-  const before = list.concat(
-    old.record.before,
-    if_(old.found && old.record.answer != "green", was, [])
-  );
+  const failed = old.found && old.record.answer != "green";
+  const before = list.concat(old.record.before, if_(failed, was, []));
   const record = Record(
     key: key,
     operation: job.action,
@@ -187,9 +183,7 @@ fn doctor(job: Job) -> Result<int> @effects(env, exec, fs) {
   let answer = 0;
   for name in ["git", "bash"] {
     const found = call(program("/", [name, "--version"]), name);
-    if !found.ok {
-      answer = 2;
-    }
+    answer = if_(found.ok, answer, 2);
     io.println(name + if_(found.ok, " ok: " + strings.lines(found.value.out + "\n")[0], " is missing"));
   }
   const here = open(job.cwd);
@@ -224,7 +218,7 @@ fn deaf() -> Result<int> @effects(signal) {
 
 // What a stopped run may have left. Nothing, when it had not made its folder yet.
 fn tidy(job: Job) -> Result<int> @effects(env, exec, fs) {
-  try refuse(!try fs.exists(job.scratch), "nothing to clean");
+  try refuse(job.scratch == "" || !try fs.exists(job.scratch), "nothing to clean");
   const r = try open(job.cwd);
   return clean(r, checkoutIn(r, job.scratch));
 }
@@ -233,10 +227,21 @@ fn done() -> Result<int> {
   return ok(0);
 }
 
+// The job with where nen was started and, when something will be run, its folder.
+fn placed(asks: Job) -> Result<Job> @effects(env, fs, rng) {
+  let job = asks;
+  job.cwd = try fs.realpath(".");
+  if job.action == "check" || job.action == "ready" {
+    job.scratch = try scratchName();
+  }
+  return ok(job);
+}
+
 // Does the work, or stops it when somebody asks. Its commands are ended and its folder is gone before this returns.
 // The runtime catches signals only while a task waits for one, and drops them for a second after the answer: that
 // second covers the step from `asked` to `deaf`. Work that ends by itself cleans up before `asked` stops waiting.
-fn supervised(job: Job) -> Result<int> @effects(env, exec, fs, time, signal) {
+fn supervised(asks: Job) -> Result<int> @effects(env, exec, fs, rng, time, signal) {
+  const job = try placed(asks);
   let answer: Result<int> = ok(2);
   scope {
     const stop =~ asked();

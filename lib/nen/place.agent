@@ -43,17 +43,28 @@ fn clean(r: Repo, checkout: string) -> Result<int> @effects(env, exec) {
   return ok(0);
 }
 
-// Clears the checkouts of runs that were killed. A run holds the lock in its folder for as long as it lives.
-fn sweep(r: Repo) -> Result<int> @effects(env, exec, fs) {
-  const listed = try git(r.root, ["worktree", "list", "--porcelain", "-z"]);
-  for line in strings.split(listed, octet(0)) {
-    const path = strings.trimPrefix(line, "worktree ");
+// Clears what killed runs left: their checkouts, wherever those are, and their folders in `beside`. A run holds the
+// lock in its folder for as long as it lives. A folder without that file is somebody else's, whatever its name.
+fn sweep(r: Repo, beside: string) -> Result<int> @effects(env, exec, fs) {
+  const listed = strings.split(
+    try git(r.root, ["worktree", "list", "--porcelain", "-z"]),
+    octet(0)
+  );
+  const trees = list.filter(listed, (line: string) => strings.hasPrefix(line, "worktree "))
+    |> list.map((line: string) => strings.trimPrefix(line, "worktree "));
+  const near = fs.list(beside);
+  const folders = list.map(
+    if_(near.ok, near.value, []),
+    (name: string) => checkoutIn(r, beside + "/" + name)
+  );
+  for path in list.concat(trees, folders) {
     const folder = parent(path);
-    if path != line && strings.hasPrefix(last(folder), "nen-ready-") {
+    if strings.hasPrefix(last(folder), "nen-ready-") {
       const root = fs.root(folder);
       const there = fs.exists(folder);
-      const free = if_(root.ok, fs.holdAt(root.value, "lock"), ok(there.ok && !there.value));
-      if free.ok && free.value {
+      const lock = fs.exists(folder + "/lock");
+      const ours = root.ok && lock.ok && lock.value && fs.holdAt(root.value, "lock").value;
+      if ours || there.ok && !there.value {
         try clean(r, path);
       }
       const closed = fs.closeRoot(root.value);

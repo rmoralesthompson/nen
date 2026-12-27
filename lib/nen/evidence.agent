@@ -53,17 +53,10 @@ fn worst(answers: []string) -> string {
   );
 }
 
-// The version, and a digest of the code itself: a changed nen does not vouch for an older one's results.
+// The version, and a digest of what bin/nen built this from, with the compiler it used: a changed nen does not vouch
+// for an older one's results.
 fn version(home: string) -> Result<string> @effects(fs) {
-  let parts = [digest.sha256hex(try fs.readBytes(home + "/bin/nen"))];
-  for folder in [home + "/lib", home + "/lib/nen"] {
-    for name in try fs.list(folder) {
-      if (try fs.stat(folder + "/" + name)).isRegular {
-        const body = try fs.readBytes(folder + "/" + name);
-        parts = list.concat(parts, [name, digest.sha256hex(body)]);
-      }
-    }
-  }
+  const parts = [try fs.read(home + "/.build/source"), try fs.read(home + "/.build/compiler")];
   return ok(strings.trim(try fs.read(home + "/VERSION")) + "+" + strings.substring(packed(parts), 0, 12));
 }
 

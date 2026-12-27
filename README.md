@@ -60,10 +60,12 @@ Any other status is no answer: 141, for example, when the program reading Nen's 
 - **A green result is kept for that exact commit** and not run again; `--again` runs it anyway. If the same commit was red before,
   the result says so.
 - **Commands** run in `bash` with `-euo pipefail`, one after another, and get `NEN_BRANCH` and `NEN_BASE`. They also inherit your
-  environment: a variable that skips slow tests skips them here too.
+  environment: a variable that skips slow tests skips them here too. Git's own, such as `GIT_DIR`, and those that make AgentScript record or
+  replay a run are left out.
 - **A stopped run cleans up after itself**, and a second Ctrl-C does not interrupt that. A stopped command has 5 seconds to end. After
   `kill -9` the command is ended too, and the next `nen ready` clears the checkout.
-- **What a command leaves in the background ends with it.** A server that one line starts is gone in the next.
+- **What a command leaves in the background ends with it.** A server that one line starts is gone in the next. The same
+  goes for what a git hook starts when `begin` commits.
 - **Submodules** are not in a fresh checkout. Fetch them in `prepare`.
 
 An optional `nen.toml` at the root:

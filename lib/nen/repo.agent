@@ -80,6 +80,21 @@ fn refuse(wrong: bool, why: string) -> Result<int> {
   return ok(0);
 }
 
+// Refuses text that does not show what it says. A lone carriage return, for one, ends a line where a person reads
+// it and not where bash does, so `true #` could hide the command after it.
+fn visible(text: string, what: string) -> Result<int> {
+  const b = bytes.fromString(strings.replace(text, octet(13) + "\n", "\n"));
+  const controls = list.filter(
+    list.seq(bytes.len(b)),
+    (i: int) => b[i] == 127 || b[i] < 32 && b[i] != 9 && b[i] != 10
+  );
+  const breaks = list.filter(
+    [133, 168, 169],
+    (c: int) => strings.contains(text, if_(c == 133, octet(194), octet(226) + octet(128)) + octet(c))
+  );
+  return refuse(len(controls) + len(breaks) > 0, what + " holds a control character, which can hide what it says");
+}
+
 // The names in a NUL-separated list. A list cut off at the runtime's limit says so.
 fn names(d: Done) -> []string {
   const parts = strings.split(d.out, octet(0));

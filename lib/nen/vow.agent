@@ -3,6 +3,7 @@ import bytes;
 import digest;
 import fs;
 import list;
+import process;
 import strings;
 import time;
 
@@ -50,6 +51,7 @@ fn fence(line: string) -> int {
 // The commands under `## Done is`: the fenced block straight after the slice's label, or the only
 // block when no slice is named. Anything that does not read that way is refused, never guessed at.
 fn finishLine(text: string, slice: string) -> Result<[]string> @effects(env, exec) {
+  try visible(text, "the spec");
   const label = slice + ":";
   let inside = false;
   let open = 0;
@@ -76,9 +78,7 @@ fn finishLine(text: string, slice: string) -> Result<[]string> @effects(env, exe
       block = [];
     } else if strings.hasPrefix(line, "## ") {
       inside = strings.toLower(strings.trim(strings.substring(line, 3, len(line)))) == "done is";
-      if inside {
-        sections = sections + 1;
-      }
+      sections = sections + if_(inside, 1, 0);
       armed = slice == "";
     } else if inside && slice != "" && bare != "" {
       armed = bare == label;
@@ -140,12 +140,14 @@ fn approve(r: Repo, cwd: string, wish: Wish) -> Result<Approval> @effects(env, e
   const message = list.join(list.flatten([said, review, allowed]), "\n");
   const now = time.iso(try time.now());
   try fs.write(path.value, marked(committed.text, wish.slice, now));
-  const args = ["commit", "--quiet", "--message", message, "--only", "--", ":(top,literal)" + name];
-  const done = git(r.root, args);
-  if !done.ok {
+  const args = ["git", "commit", "--quiet", "--message", message, "--only", "--", ":(top,literal)" + name];
+  const before = try commitOf(r, "HEAD");
+  const done = call(program(r.root, args) |> process.withLiveOutput(), "git");
+  const after = commitOf(r, "HEAD");
+  if after.ok && after.value == before {
     try fs.write(path.value, committed.text);
-    return err(str(done.error));
   }
+  try refuse(!done.ok || done.value.code != 0, "git did not commit the approval");
   return ok((try current(r)).now);
 }
 

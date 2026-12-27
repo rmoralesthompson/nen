@@ -20,6 +20,7 @@ fn load(folder: string) -> Result<Settings> @effects(fs) {
 }
 
 fn settings(text: string) -> Result<Settings> {
+  try visible(text, "nen.toml");
   let prepare = "";
   let limit = "10m";
   let seen = list.new<string>();
@@ -35,11 +36,8 @@ fn settings(text: string) -> Result<Settings> {
       list.push(seen, name);
       const value = quoted(strings.trim(strings.substring(row, at + 1, len(row))));
       try refuse(!value.ok, "nen.toml: " + name + " " + str(value.error));
-      if name == "prepare" {
-        prepare = value.value;
-      } else {
-        limit = value.value;
-      }
+      prepare = if_(name == "prepare", value.value, prepare);
+      limit = if_(name == "limit", value.value, limit);
     }
   }
   return ok(Settings(prepare: prepare, limit: try seconds(limit)));

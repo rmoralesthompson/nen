@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# spec new: which number a spec gets, and what else can claim one.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
+
+# plain <name> [spec file...]: a repository on main whose one commit holds these files.
+plain() {
+  local dir=$SCRATCH/$1 file; shift
+  git init -q -b main "$dir" && cd "$dir" || exit 1
+  git config user.name t && git config user.email t@example.invalid
+  for file in "$@"; do mkdir -p "$(dirname "$file")" && echo x > "$file"; done
+  git add -A && git commit -q --allow-empty -m start
+}
+# gives <name> <path> <title>: spec new prints that path and nothing else, and the file is there.
+gives() {
+  local got; got=$("$NEN" spec new "$3" 2>"$SCRATCH/said")
+  if [ "$got" = "$2" ] && [ -s "$2" ]; then pass; else fail "$1: got ${got:-nothing}, wanted $2"; cat "$SCRATCH/said" >&2; fi
+}
+refuses() { local name=$1; shift; want 2 "$name" "$NEN" spec new Kite; holds "$name: nothing is written" test -z "$(git status --porcelain)"; }
+
+the_next_number() {
+  plain first; gives "the first spec" latent/0001-a-kite-that-flies-in-2-m-s.md "A kite: that FLIES (in 2 m/s)"
+  gives "the next one" latent/0002-spec.md "凧"
+  gives "a number is above the highest, not in a gap" latent/0003-kite.md Kite; rm latent/0002-spec.md; gives "nor in one that was left" latent/0004-kite.md Kite
+  gives "eight is not octal" latent/0005-a.md a; mkdir latent/0008-folder; gives "a folder claims its number" latent/0009-b.md b
+  touch latent/notes.md latent/98765-long.md latent/2026-12.md latent/12-short.md; gives "other names claim what they start with, or nothing" latent/2027-c.md c
+  gives "a long title" "latent/2028-$(printf 'k%.0s' {1..60}).md" "$(printf 'k%.0s' {1..200})"
+  mkdir sub && cd sub && want 0 "from a subdirectory" "$NEN" spec new Deep; cd ..; holds "it goes to the same folder" test -f latent/2029-deep.md
+  plain full latent/9999-last.md; refuses "after 9999"
+  plain titles; want 2 "a title of two lines" "$NEN" spec new $'a\nb'; want 2 "a title that hides something" "$NEN" spec new $'a\e[8mb'; want 2 "a blank title" "$NEN" spec new ' '; holds "and nothing is written" test ! -e latent
+}
+
+what_it_writes() {
+  plain draft; gives "a spec" latent/0001-kite.md Kite; git checkout -q -b work; commit
+  want 2 "a draft cannot be approved as it is" "$NEN" begin latent/0001-kite.md --slice S1; says "because it has no command" "no command"
+  sed -i.bak 's/^# one command.*/true/' latent/0001-kite.md && rm latent/0001-kite.md.bak && commit
+  want 0 "with a command it can" "$NEN" begin latent/0001-kite.md --slice S1
+}
+
+other_places() {
+  plain places latent/0001-a.md
+  git checkout -q -b far; mkdir -p latent; echo x > latent/0007-far.md; commit; git checkout -q main
+  gives "a number on another branch" latent/0008-b.md b
+  git worktree add -q -b side "$SCRATCH/side" main; mkdir -p "$SCRATCH/side/latent"; touch "$SCRATCH/side/latent/0011-c.md"
+  gives "a number in another worktree, not committed" latent/0012-d.md d
+  git clone -q "$SCRATCH/places" "$SCRATCH/clone"; git checkout -q -b pushed; echo x > latent/0020-later.md; commit; git checkout -q main; cd "$SCRATCH/clone"
+  gives "a number pushed since the last fetch" latent/0021-e.md e
+  git remote set-url origin "$SCRATCH/nowhere"; gives "without its remote" latent/0022-f.md f
+  holds "it says what it could not see" grep -q fetch "$SCRATCH/said"
+  cd "$SCRATCH/places"; chmod 000 "$SCRATCH/side/latent"
+  if ls "$SCRATCH/side/latent" >/dev/null 2>&1; then echo "  not tried: a folder this user cannot read, because root reads everything"; else want 2 "a folder that cannot be read is not an empty one" "$NEN" spec new g; fi
+  chmod 755 "$SCRATCH/side/latent"; rm -r "$SCRATCH/side/latent"; touch "$SCRATCH/side/latent"
+  want 2 "nor is a file in its place" "$NEN" spec new h
+  plain lost latent/0003-a.md; git checkout -q -b gone; echo x > latent/0009-b.md; commit
+  local tree; tree=$(git rev-parse gone:latent); git checkout -q main; rm -f ".git/objects/${tree:0:2}/${tree:2}"
+  refuses "a branch that cannot be read is not an empty one"
+}
+
+the_folders() {
+  plain two latent/0002-a.md docs/done/0005-b.md; gives "only latent counts by itself" latent/0003-c.md c
+  printf 'specs = "plans/open docs/done"\n' > nen.toml; gives "with others named, all of them count" plans/open/0006-d.md d
+  git add -A; git commit -q -m more; git rm -q -r --cached docs; rm -r docs; git commit -q -m less; gives "and the new one goes to the first" plans/open/0007-e.md e
+  git checkout -q -b old HEAD~1; git checkout -q main; mv plans/open/0006-d.md plans/open/x.md; gives "folders are read on branches too" plans/open/0008-f.md f
+  local bad; for bad in '' ' ' '/etc' '../up' 'a/../../b' 'a//b' './a' 'a/' '-r'; do
+    printf 'specs = "%s"\n' "$bad" > nen.toml; want 2 "a folder that is none: '$bad'" "$NEN" spec new g
+  done
+  holds "nothing is written outside" test ! -e "$SCRATCH/up" -a ! -e "$SCRATCH/b"
+  plain linked; mkdir "$SCRATCH/target"; ln -s "$SCRATCH/target" latent; want 2 "a folder that is a link" "$NEN" spec new Kite
+  holds "nothing is written through it" test -z "$(ls -A "$SCRATCH/target")"
+}
+
+at_once() {
+  plain race; git worktree add -q -b other "$SCRATCH/race2"; local n
+  for n in $(seq 6); do
+    (cd "$SCRATCH/race" && "$NEN" spec new "a $n") >> "$SCRATCH/a.$n" 2>&1 &
+    (cd "$SCRATCH/race2" && "$NEN" spec new "b $n") >> "$SCRATCH/b.$n" 2>&1 &
+  done; wait
+  holds "two worktrees reserving at once get twelve different numbers" test "$(cat "$SCRATCH"/[ab].* | sed -n 's|^latent/\([0-9]*\)-.*|\1|p' | sort -u | wc -l)" -eq 12
+  holds "without a gap" test -e "$(ls "$SCRATCH"/race*/latent/0012-*.md)"
+}
+
+wrong_usage() {
+  plain usage; local bad
+  for bad in "spec" "spec old" "spec new" "spec new --json a" "spec new a b"; do want 64 "wrong usage: $bad" "$NEN" $bad; done
+  want 64 "an empty title" "$NEN" spec new ''
+  want 0 "help" "$NEN" spec new --help; says "help" "spec new"; holds "wrong usage writes nothing" test ! -e latent
+}
+
+"$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
+[ $# -gt 0 ] || set -- the_next_number what_it_writes other_places the_folders at_once wrong_usage
+together "$@"
+done_testing

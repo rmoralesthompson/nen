@@ -9,6 +9,7 @@ import strings;
 struct Settings {
   prepare: string;
   limit: int;
+  specs: []string;
 }
 
 fn load(folder: string) -> Result<Settings> @effects(fs) {
@@ -23,6 +24,7 @@ fn settings(text: string) -> Result<Settings> {
   try visible(text, "nen.toml");
   let prepare = "";
   let limit = "10m";
+  let specs = "latent";
   let seen = list.new<string>();
   for line in strings.lines(text) {
     const row = strings.trim(line);
@@ -30,7 +32,7 @@ fn settings(text: string) -> Result<Settings> {
       const at = strings.indexOf(row, "=");
       const name = strings.trim(strings.substring(row, 0, at));
       try refuse(at < 1, "nen.toml cannot be read: " + row);
-      try refuse(name != "prepare" && name != "limit", "nen.toml has a setting nen does not know: " + name);
+      try refuse(!list.contains(["prepare", "limit", "specs"], name), "nen.toml has a setting nen does not know: " + name);
       const twice = list.contains(list.items(seen), name);
       try refuse(twice, "nen.toml sets " + name + " twice");
       list.push(seen, name);
@@ -38,9 +40,14 @@ fn settings(text: string) -> Result<Settings> {
       try refuse(!value.ok, "nen.toml: " + name + " " + str(value.error));
       prepare = if_(name == "prepare", value.value, prepare);
       limit = if_(name == "limit", value.value, limit);
+      specs = if_(name == "specs", value.value, specs);
     }
   }
-  return ok(Settings(prepare: prepare, limit: try seconds(limit)));
+  const folders = strings.fields(specs);
+  const parts = strings.split(list.join(folders, "/"), "/");
+  const odd = list.filter(parts, (p: string) => p == "" || p == "." || p == ".." || strings.hasPrefix(p, "-"));
+  try refuse(len(odd) > 0, "nen.toml: specs is one or more folders of this repository, with spaces between them");
+  return ok(Settings(prepare: prepare, limit: try seconds(limit), specs: folders));
 }
 
 // One TOML string on one line, "basic" or 'literal', and nothing after it but a comment.

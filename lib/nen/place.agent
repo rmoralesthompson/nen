@@ -46,12 +46,7 @@ fn clean(r: Repo, checkout: string) -> Result<int> @effects(env, exec) {
 // Clears what killed runs left: their checkouts, wherever those are, and their folders in `beside`. A run holds the
 // lock in its folder for as long as it lives. A folder without that file is somebody else's, whatever its name.
 fn sweep(r: Repo, beside: string) -> Result<int> @effects(env, exec, fs) {
-  const listed = strings.split(
-    try git(r.root, ["worktree", "list", "--porcelain", "-z"]),
-    octet(0)
-  );
-  const trees = list.filter(listed, (line: string) => strings.hasPrefix(line, "worktree "))
-    |> list.map((line: string) => strings.trimPrefix(line, "worktree "));
+  const trees = try worktrees(r);
   const near = fs.list(beside);
   const folders = list.map(
     if_(near.ok, near.value, []),

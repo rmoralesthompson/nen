@@ -140,7 +140,7 @@ the_base() {
   git checkout -q --orphan alone && git commit -q -m alone && alone=$(git rev-parse HEAD) && git checkout -q -f work
   want 2 "begin refuses a base this branch does not hold" "$NEN" begin spec.md --slice S1 --base "$alone"
   holds "a refused begin approves nothing" test "$(git log --format=%s | grep -c '^nen: approve')" -eq 1
-  want 0 "what only shows from inside" ags test --effects=env,exec --env "NEN_T_REPO=$PWD" "$ROOT/test/nen_test.agent"; says "and all of it ran" "7 passed, 0 failed"
+  want 0 "what only shows from inside" ags test --effects=env,exec --env "NEN_T_REPO=$PWD" "$ROOT/test/nen_test.agent"; says "and all of it ran" "8 passed, 0 failed"
   message=$(git log -1 --format=%B | sed "s/^Nen-Base: .*/Nen-Base: $(printf '0%.0s' {1..40})/")
   git commit -q --amend -m "$message"
   want 2 "an unknown base" "$NEN" ready; says "an unknown base" "base"

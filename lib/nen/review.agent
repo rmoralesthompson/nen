@@ -1,4 +1,4 @@
-// One reader that did not write the change. It is a `claude` program that can only read, in a fresh checkout.
+// One reader that did not write the change. It runs through a reviewer adapter in a fresh checkout.
 import bytes;
 import fs;
 import io;
@@ -95,17 +95,16 @@ fn efforts() -> []string {
   return ["low", "medium", "high", "xhigh", "max"];
 }
 
-// Whether each reads as MODEL:EFFORT, once.
+// Whether each reads as MODEL:EFFORT or PROVIDER/MODEL:EFFORT, once.
 fn reviewers(asked: []string) -> Result<int> {
   for i in list.seq(len(asked)) {
-    const [model, effort] = named(asked[i]);
+    const picked = try resolveAdapter(asked[i]);
+    const model = picked.model;
+    const effort = picked.effort;
     const odd = model == "" || strings.hasPrefix(model, "-") || len(strings.fields(model)) != 1;
-    try refuse(odd || strings.contains(asked[i], " ") || !list.contains(efforts(), effort), "a reviewer is MODEL:EFFORT, such as fable:medium, and not " + asked[i]);
+    try refuse(odd || strings.contains(asked[i], " ") || !list.contains(efforts(), effort), "a reviewer is MODEL:EFFORT, such as fable:medium or gemini-4-neon:medium, and not " + asked[i]);
     try visible(asked[i], "a reviewer");
-    const name = strings.split(model, "[")[0];
-    const family = list.contains(["fable", "opus", "sonnet", "haiku"], name);
-    const id = name == strings.toLower(name) && !only(strings.replace(name, "-", "a"), "abcdefghijklmnopqrstuvwxyz") && name != "";
-    try refuse(!family && !id, name + " does not say which model has to answer: name fable, opus, sonnet, haiku or a full model id");
+    try refuse(!picked.adapter.validModel(model), model + " does not say which model has to answer for " + picked.adapter.name);
     try refuse(
       list.contains(list.take(asked, i), asked[i]),
       asked[i] + " is named twice"
@@ -262,72 +261,6 @@ fn blocks(f: Finding) -> bool {
   return f.severity == "blocking";
 }
 
-// Reads what the program printed. Everything short of a whole answer by the right model is "could not verify".
-fn understood(asks: Review, log: string) -> (Review, bool) {
-  let it = asks;
-  let results = 0;
-  let stated = false;
-  let final = json.decode<Ending>("{}").value;
-  let models = list.new<string>();
-  for line in strings.split(log, "\n") {
-    const kind = json.decode<Kind>(line);
-    if kind.ok && kind.value.kind == "assistant" {
-      const said = json.decode<Said>(line);
-      const name = if_(
-        said.ok && said.value.message.model != "",
-        plain(said.value.message.model),
-        "a model without a name"
-      );
-      if !list.contains(list.items(models), name) {
-        list.push(models, name);
-      }
-    }
-    if kind.ok && kind.value.kind == "result" {
-      const end = json.decode<Ending>(line);
-      results = results + if_(end.ok, 1, 2);
-      final = end.value;
-      stated = strings.contains(line, "\"input_tokens\":") && strings.contains(line, "\"total_cost_usd\":");
-    }
-  }
-  if results != 1 {
-    it.models = list.items(models);
-    it.why = if_(it.why == "", "it ended without one whole result", it.why);
-    return (it, false);
-  }
-  const [asked, _] = named(it.reviewer);
-  const own = final.structured_output;
-  const used = final.usage;
-  it.models = list.items(models);
-  it.tokens = used.input_tokens + used.output_tokens + used.cache_creation_input_tokens;
-  it.cached = used.cache_read_input_tokens;
-  it.cost = final.total_cost_usd;
-  it.summary = plain(own.summary);
-  it.accepts = plain(own.newly_accepts);
-  it.findings = list.map(own.findings, (f: Finding) => Finding(severity: if_(f.severity == "minor", "minor", "blocking"), path: plain(f.path), line: f.line, claim: plain(f.claim), reproduction: plain(f.reproduction)));
-  const others = list.filter(it.models, (m: string) => !isModel(asked, m));
-  const failed = final.is_error || final.subtype != "success";
-  // `<synthetic>` is the program itself speaking, when no model did.
-  const silent = len(list.filter(it.models, (m: string) => m != "<synthetic>")) == 0 && len(it.models) > 0;
-  const free = failed && silent && stated && it.tokens + it.cached == 0 && final.total_cost_usd == 0.0;
-  if it.why != "" && !failed {
-    return (it, false);
-  }
-  if failed {
-    it.why = "it reported an error (" + plain(final.subtype) + "): " + strings.substring(plain(final.result), 0, 300);
-  } else if len(it.models) == 0 || len(others) > 0 {
-    it.why = "asked for " + asked + ", and the answer came from " + if_(len(others) == 0, "nobody knows whom", list.join(others, ", "));
-  } else if own.verdict == "unsound" || len(list.filter(it.findings, blocks)) > 0 {
-    it.answer = "red";
-    it.why = str(len(list.filter(it.findings, blocks))) + " blocking of " + str(len(it.findings)) + " findings";
-  } else if own.verdict != "sound" || it.summary == "" || it.accepts == "" {
-    it.why = "its answer is not whole: a verdict, a summary and what the change newly accepts are needed";
-  } else {
-    it.answer = "green";
-    it.why = "nothing blocking, " + str(len(it.findings)) + " findings";
-  }
-  return (it, free);
-}
-
 // Files a review. One that came to nothing is added to a finished review of the same change, and does not replace it.
 fn keepReview(s: Subject, old: Filed, it: Review) -> Result<int> @effects(fs) {
   let keeps = it;
@@ -361,9 +294,12 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
     try fs.closeRoot(folder);
     return ok(same);
   }
-  const [model, effort] = named(reviewer);
-  const version_ = try call(program(s.folder, ["claude", "--version"]), "claude");
-  try refuse(version_.code != 0, "claude does not run: " + plain(version_.error));
+  const picked = try resolveAdapter(reviewer);
+  const a = picked.adapter;
+  const model = picked.model;
+  const effort = picked.effort;
+  const version_ = try call(program(s.folder, [a.cli, "--version"]), a.cli);
+  try refuse(version_.code != 0, a.cli + " does not run: " + plain(version_.error));
   const was = try standing(s, reviewer, false);
   const taken = reserve(s, reviewer, 1);
   if !taken.ok {
@@ -376,13 +312,8 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   }
   io.eprintln("▸ " + reviewer + " reads commit " + strings.substring(s.commit, 0, 12) + ", for at most " + str(s.config.reviewLimit) + " s");
   const log = s.logs + "/" + str(i) + ".jsonl";
-  const args = strings.fields("--print --output-format stream-json --verbose --no-session-persistence --restricted --safe-mode --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --tools Read,Grep,Glob");
-  const own = ["--model", model, "--effort", effort, "--json-schema", schema()];
   // Its answer goes to a file, because the runtime keeps at most 4 MiB. What it says beside that is shown.
-  const c = program(
-    s.folder,
-    list.flatten([["bash", "-c", "exec claude \"$@\" > \"$0\"", log], args, own])
-  )
+  const c = program(s.folder, a.command(log, model, effort, schema()))
     |> process.withInput(bytes.fromString(brief(s)))
     |> process.withLiveOutput()
     |> process.withGrace(5s)
@@ -416,8 +347,7 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   );
   // Filed before the call, so that one which is stopped is seen to have been made.
   try keepReview(s, old, blank_);
-  // This one variable outranks --effort.
-  const ran = process.runInheriting(c, list.concat(routing(), ["CLAUDE_CODE_EFFORT_LEVEL"]));
+  const ran = process.runInheriting(c, list.concat(routing(), a.stripEnv));
   const took = try time.now() - started;
   try refuse(ran.ok && ran.value.termination == "cancelled", "stopped");
   const [ended, how] = if_(
@@ -430,14 +360,17 @@ fn reading(s: Subject, reviewer: string, i: int) -> Result<Review> @effects(env,
   asks.at = time.iso(try time.now());
   asks.seconds = took;
   const text = fs.read(log);
-  let [it, free] = understood(asks, if_(text.ok, text.value, ""));
+  let [it, free] = a.parse(asks, if_(text.ok, text.value, ""), model, effort);
   const left = try git(s.folder, ["--no-optional-locks", "status", "--porcelain", "--ignored"]);
   if left != "" {
     it.answer = "could not verify";
     it.why = "the checkout changed while it was read: " + plain(left);
   }
   if it.tokens > s.config.reviewTokens {
-    it.notes = ["it used " + str(it.tokens) + " tokens, over the limit of " + str(s.config.reviewTokens) + ", which changes no answer"];
+    it.notes = list.concat(
+      it.notes,
+      ["it used " + str(it.tokens) + " tokens, over the limit of " + str(s.config.reviewTokens) + ", which changes no answer"]
+    );
   }
   // The call has ended, so the finished review it was added to is first put back as it was.
   if old.found {

@@ -207,8 +207,9 @@ fn begin(job: Job) -> Result<int> @effects(env, exec, fs, time) {
 // What this machine has and lacks. Git and bash are looked for as every command finds them.
 fn doctor(job: Job) -> Result<int> @effects(env, exec, fs) {
   let answer = 0;
-  const use = (name: string) => if_(name == "claude", "review", if_(name == "gh", "draft", ""));
-  for name in ["git", "bash", "claude", "gh"] {
+  const reviewCLIs = adapterCLIs();
+  const use = (name: string) => if_(list.contains(reviewCLIs, name), "review", if_(name == "gh", "draft", ""));
+  for name in list.flatten([["git", "bash"], reviewCLIs, ["gh"]]) {
     const found = call(program("/", [name, "--version"]), name);
     answer = if_(found.ok || use(name) != "", answer, 2);
     io.println(name + if_(found.ok, " ok: " + strings.lines(found.value.out + "\n")[0], " is missing" + if_(use(name) == "", "", ", which only " + use(name) + " needs")));

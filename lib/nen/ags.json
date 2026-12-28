@@ -2,6 +2,6 @@
   "name": "nen/nen",
   "version": "0.1.0",
   "language": "^0.1",
-  "exports": ["cli.agent", "repo.agent", "settings.agent", "vow.agent", "evidence.agent", "place.agent", "spec.agent", "handoff.agent", "review.agent", "draft.agent", "hook.agent", "operate.agent"],
+  "exports": ["cli.agent", "repo.agent", "settings.agent", "vow.agent", "evidence.agent", "place.agent", "spec.agent", "handoff.agent", "adapter.agent", "review.agent", "draft.agent", "hook.agent", "operate.agent"],
   "native": null
 }

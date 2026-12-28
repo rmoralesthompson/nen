@@ -18,6 +18,33 @@ finding() { printf '{"severity":"%s","path":"a.txt","line":3,"claim":"%s","repro
 echo '{"type":"system","subtype":"init","message":"text"}'
 . "$STUB/act"
 STUB
+cat > "$SCRATCH/bin/agy" <<'AGYSTUB' && chmod +x "$SCRATCH/bin/agy"
+#!/usr/bin/env bash
+[ "$1" != --version ] || { echo "1.6.4 (stand-in)"; exit 0; }
+while [ $# -gt 0 ]; do
+  case $1 in
+    --print|-p)
+      if [ $# -lt 2 ] || [[ "$2" == -* ]]; then
+        echo "Error: --print took \"${2:-}\" as its prompt" >&2; exit 2
+      fi ;;
+    --model) model=$2 ;;
+    --effort) effort=$2 ;;
+  esac
+  all+=("$1"); shift
+done
+echo "agy:$model:$effort" >> "$STUB/calls"; printf '%s\n' "${all[@]}" > "$STUB/args"; cat > "$STUB/brief"; pwd > "$STUB/cwd"; env > "$STUB/env"
+seen=$model-$effort status=SUCCESS errtext= turns=1 verdict=sound accepts=nothing findings= tokens=70 out_tokens=12 cached=30 denied= with_model=1 with_structured=0
+finding() { printf '{"severity":"%s","path":"a.txt","line":3,"claim":"%s","reproduction":"run it"}' "$1" "${2:-it is wrong}"; }
+opinion() { printf '{"verdict":"%s","summary":"short","newly_accepts":"%s","findings":[%s]}' "$verdict" "$accepts" "$findings"; }
+ends() {
+  local resp model_field="" struct_field=""
+  resp=$(printf '%s' "${1-$(opinion)}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
+  if [ "$with_model" = 1 ]; then model_field=$(printf '"model":"%s",' "$seen"); fi
+  if [ "$with_structured" = 1 ]; then struct_field=$(printf '"structured_output":%s,' "$(opinion)"); fi
+  printf '{"conversation_id":"conv-1","status":"%s",%s%s"response":%s,"error":"%s","num_turns":%s,"usage":{"input_tokens":%s,"output_tokens":%s,"thinking_tokens":5,"cache_read_tokens":%s,"total_tokens":%s},"denied_actions":[%s]}\n' "$status" "$model_field" "$struct_field" "$resp" "$errtext" "$turns" "$tokens" "$out_tokens" "$cached" "$((tokens + out_tokens))" "$denied"
+}
+. "$STUB/act"
+AGYSTUB
 export PATH=$SCRATCH/bin:$PATH
 
 # change <name> [begin's options...]: a repository with an approved change; the stand-in finds it sound.
@@ -247,7 +274,78 @@ the_base() {
   "$NEN" begin spec.md --slice S1 --base HEAD~1 --reviewer fable:medium >/dev/null; git update-ref -d refs/remotes/origin/main; want 0 "a slice on the main branch itself" "$NEN" review; holds "is read from its approved base" grep -qxF '+the-change' "$STUB/brief"
 }
 
+agy_reviewer() {
+  local n=0
+  agy_answer() { n=$((n + 1)); change "agy$n" --reviewer gemini-4-neon:medium; act "$3"; want "$1" "$2" "$NEN" review; }
+  agy_answer 0 "agy: a sound change" 'ends'
+  holds "routed to agy, not claude" grep -qxF 'agy:gemini-4-neon:medium' "$STUB/calls"
+  holds "tokens count input + output without double-counting thinking or cache" grep -q '82 tokens' <<<"$out"
+  agy_arg() { grep -qxF -- "$1" "$STUB/args"; }
+  holds "agy omits --print so stdin is the prompt" test "$(grep -cxF -- --print "$STUB/args")" -eq 0
+  holds "agy reads prompt from stdin" agy_arg --input-format
+  holds "agy emits json" agy_arg json
+  holds "agy isolates server" agy_arg --no-server
+  holds "agy uses plan mode" agy_arg plan
+  holds "agy enables sandbox" agy_arg --sandbox
+  holds "agy omits --disable-slash-commands in plan mode" test "$(grep -cxF -- --disable-slash-commands "$STUB/args")" -eq 0
+  holds "agy denies shell and writes in --settings" grep -q '"write_file(\*)"' "$STUB/args"
+  holds "agy gets --json-schema with newly_accepts" grep -q '"required":\[[^]]*"newly_accepts"' "$STUB/args"
+  holds "agy gets the change on stdin" grep -qxF '+the-change' "$STUB/brief"
+
+  agy_answer 0 "agy: structured_output preferred over prose in response" 'with_structured=1; ends "Let me check.\n{\"verdict\":\"sound\"}"'
+  agy_answer 1 "agy: structured_output blocking finding" 'with_structured=1; verdict=unsound; findings=$(finding blocking); ends "prose before json"'
+  agy_answer 2 "agy: incomplete structured_output refused" 'with_structured=1; accepts=; ends "prose"'
+  agy_answer 0 "agy: minor finding does not block" 'findings=$(finding minor); ends'; says "shown" "a.txt:3"
+  agy_answer 1 "agy: blocking finding" 'verdict=unsound; findings=$(finding blocking); ends'
+  agy_answer 1 "agy: blocking finding outranks sound verdict" 'findings=$(finding blocking); ends'
+  agy_answer 2 "agy: missing newly_accepts" 'accepts=; ends'
+  agy_answer 2 "agy: non-JSON response" 'ends "plain prose, not json"'
+  agy_answer 2 "agy: denied actions with empty response" 'denied="{\"action\":\"command\",\"display_name\":\"shell\"}"; ends ""'; says "names denial" "denying"
+  agy_answer 2 "agy: status ERROR with exit 0" 'status=ERROR; errtext="quota exceeded"; ends ""'
+  agy_answer 2 "agy: non-zero exit after SUCCESS JSON" 'ends; exit 1'
+  agy_answer 2 "agy: truncated JSON" 'ends | head -c 100'
+  agy_answer 2 "agy: two JSON objects" 'ends; ends'
+  agy_answer 2 "agy: writes to checkout" 'echo x > new.txt; ends'; says "names file" new.txt
+
+  change agy_model --reviewer gemini-4-neon:medium --review-calls 9
+  act 'seen=gemini-4-neon; ends'; want 0 "agy: exact model id matches" "$NEN" review --again
+  act 'seen=gemini-4-neon-medium; ends'; want 0 "agy: effort-suffixed model id matches" "$NEN" review --again
+  act 'seen=gemini-4-neon-20261201; ends'; want 0 "agy: dated model id matches" "$NEN" review --again
+  act 'seen=gemini-4-neon-low; ends'; want 2 "agy: wrong effort suffix refused" "$NEN" review --again; says "names it" gemini-4-neon-low
+  act 'seen=gemini-helium-medium; ends'; want 2 "agy: wrong model refused" "$NEN" review --again; says "names it" gemini-helium-medium
+  act 'seen=""; ends'; want 2 "agy: explicit empty model refused" "$NEN" review --again
+  act 'with_model=0; ends'; want 0 "agy: omitted model field succeeds with note" "$NEN" review --again; says "notes omission" "did not report which model"
+
+  change agy_free --reviewer gemini-4-neon:medium
+  act 'status=ERROR; errtext="auth expired"; turns=0; tokens=0; out_tokens=0; cached=0; ends ""; exit 1'
+  want 2 "agy: zero-turn zero-token error" "$NEN" review; act 'ends'; want 0 "leaves its call" "$NEN" review
+  change agy_costly --reviewer gemini-4-neon:medium
+  act 'status=ERROR; errtext="mid-turn"; turns=1; tokens=50; out_tokens=10; ends ""; exit 1'
+  want 2 "agy: mid-turn error" "$NEN" review; act 'ends'; want 2 "spends its call" "$NEN" review; spent "costly agy error" 1
+
+  change agy_prefix --reviewer agy/gemini-helium:low --reviewer claude/fable:medium
+  act 'if [ -n "${with_model:-}" ]; then ends; else says; ends; fi'
+  want 0 "explicit provider prefixes and mixed providers" "$NEN" review
+  holds "agy ran helium" grep -qxF 'agy:gemini-helium:low' "$STUB/calls"
+  holds "claude ran fable" grep -qxF 'fable:medium' "$STUB/calls"
+  local bad; for bad in other/gemini-4-neon:low gemini:low gemini-:low Gemini-4-Neon:low agy/neon:low "agy/gemini-4-neon[1m]:low"; do
+    want 64 "begin refuses invalid provider/model $bad" "$NEN" begin spec.md --slice S1 --reviewer="$bad"
+  done
+
+  change agy_only --reviewer gemini-4-neon:medium --review-calls 2; act 'ends'
+  mkdir "$SCRATCH/agyonly"; for tool in bash cat git env uname rm mkdir dirname sed; do ln -s "$(type -P $tool)" "$SCRATCH/agyonly/$tool"; done
+  ln -s /usr/bin/python3 "$SCRATCH/agyonly/python3"
+  ln -s "$(type -P agy)" "$SCRATCH/agyonly/agy"
+  want 0 "agy review runs with no claude on PATH" env PATH="$SCRATCH/agyonly" "$NEN" review
+  want 0 "doctor is green when agy is present and claude is absent" env PATH="$SCRATCH/agyonly" "$NEN" doctor
+  says "doctor reports agy ok" "agy ok:"
+  says "doctor notes claude missing" "claude is missing"
+  rm "$SCRATCH/agyonly/agy"
+  want 2 "no agy on PATH refuses without spending a call" env PATH="$SCRATCH/agyonly" "$NEN" review --again
+  want 0 "call was not spent when agy was missing" "$NEN" review --again
+}
+
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
-[ $# -gt 0 ] || set -- answers the_model the_calls two_at_once in_time what_it_gets the_reviewers the_base
+[ $# -gt 0 ] || set -- answers the_model the_calls two_at_once in_time what_it_gets the_reviewers the_base agy_reviewer
 together "$@"
 done_testing

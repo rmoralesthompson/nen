@@ -1,0 +1,311 @@
+// Reviewer adapters: each CLI lives behind one Adapter so review.agent and doctor stay decoupled from any single provider.
+import json;
+import list;
+import strings;
+
+struct Adapter {
+  name: string;
+  cli: string;
+  stripEnv: []string;
+  ownsModel: fn(string) -> bool;
+  validModel: fn(string) -> bool;
+  sameModel: fn(string, string, string) -> bool;
+  command: fn(string, string, string, string) -> []string;
+  parse: fn(Review, string, string, string) -> (Review, bool);
+}
+
+struct Resolved {
+  adapter: Adapter;
+  model: string;
+  effort: string;
+}
+
+// What `agy --output-format json` prints: one JSON object.
+struct AgyUsage {
+  input_tokens: int;
+  output_tokens: int;
+  thinking_tokens: int;
+  cache_read_tokens: int;
+  total_tokens: int;
+}
+
+struct AgyDenied {
+  action: string;
+  display_name: string;
+}
+
+struct AgyEnding {
+  conversation_id: string;
+  status: string;
+  model: string;
+  response: string;
+  error: string;
+  num_turns: int;
+  usage: AgyUsage;
+  structured_output: Opinion;
+  denied_actions: []AgyDenied;
+}
+
+fn adapters() -> []Adapter {
+  return [claudeAdapter(), agyAdapter()];
+}
+
+fn adapterCLIs() -> []string {
+  return list.map(adapters(), (a: Adapter) => a.cli);
+}
+
+fn adapterNames() -> []string {
+  return list.map(adapters(), (a: Adapter) => a.name);
+}
+
+// Resolves `MODEL:EFFORT` or `PROVIDER/MODEL:EFFORT` to its adapter, model, and effort.
+fn resolveAdapter(reviewer: string) -> Result<Resolved> {
+  const [spec, effort] = named(reviewer);
+  const all = adapters();
+  if strings.contains(spec, "/") {
+    const at = strings.indexOf(spec, "/");
+    const provider = strings.substring(spec, 0, at);
+    const model = strings.substring(spec, at + 1, len(spec));
+    for a in all {
+      if a.name == provider {
+        return ok(Resolved(adapter: a, model: model, effort: effort));
+      }
+    }
+    return err("unknown reviewer provider " + provider + ": expected " + list.join(adapterNames(), " or "));
+  }
+  for a in all {
+    if a.ownsModel(spec) {
+      return ok(Resolved(adapter: a, model: spec, effort: effort));
+    }
+  }
+  return ok(Resolved(adapter: claudeAdapter(), model: spec, effort: effort));
+}
+
+// Shared verdict evaluation for any adapter's decoded Opinion.
+fn applyOpinion(asks: Review, own: Opinion) -> Review {
+  let it = asks;
+  it.summary = plain(own.summary);
+  it.accepts = plain(own.newly_accepts);
+  it.findings = list.map(own.findings, (f: Finding) => Finding(severity: if_(f.severity == "minor", "minor", "blocking"), path: plain(f.path), line: f.line, claim: plain(f.claim), reproduction: plain(f.reproduction)));
+  if own.verdict == "unsound" || len(list.filter(it.findings, blocks)) > 0 {
+    it.answer = "red";
+    it.why = str(len(list.filter(it.findings, blocks))) + " blocking of " + str(len(it.findings)) + " findings";
+  } else if own.verdict != "sound" || it.summary == "" || it.accepts == "" {
+    it.why = "its answer is not whole: a verdict, a summary and what the change newly accepts are needed";
+  } else {
+    it.answer = "green";
+    it.why = "nothing blocking, " + str(len(it.findings)) + " findings";
+  }
+  return it;
+}
+
+fn claudeOwnsModel(model: string) -> bool {
+  const name = strings.split(model, "[")[0];
+  return list.contains(["fable", "opus", "sonnet", "haiku"], name) || strings.hasPrefix(name, "claude-");
+}
+
+fn claudeValidModel(model: string) -> bool {
+  const name = strings.split(model, "[")[0];
+  const family = list.contains(["fable", "opus", "sonnet", "haiku"], name);
+  const id = name == strings.toLower(name) && !only(strings.replace(name, "-", "a"), "abcdefghijklmnopqrstuvwxyz") && name != "";
+  return family || id;
+}
+
+fn claudeSameModel(asked: string, _: string, seen: string) -> bool {
+  return isModel(asked, seen);
+}
+
+fn claudeCommand(log: string, model: string, effort: string, jsonSchema: string) -> []string {
+  const args = strings.fields("--print --output-format stream-json --verbose --no-session-persistence --restricted --safe-mode --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --tools Read,Grep,Glob");
+  const own = ["--model", model, "--effort", effort, "--json-schema", jsonSchema];
+  return list.flatten([["bash", "-c", "exec claude \"$@\" > \"$0\"", log], args, own]);
+}
+
+// Reads what `claude --output-format stream-json` printed.
+fn understoodClaude(asks: Review, log: string, asked: string, _: string) -> (Review, bool) {
+  let it = asks;
+  let results = 0;
+  let stated = false;
+  let final = json.decode<Ending>("{}").value;
+  let models = list.new<string>();
+  for line in strings.split(log, "\n") {
+    const kind = json.decode<Kind>(line);
+    if kind.ok && kind.value.kind == "assistant" {
+      const said = json.decode<Said>(line);
+      const name = if_(
+        said.ok && said.value.message.model != "",
+        plain(said.value.message.model),
+        "a model without a name"
+      );
+      if !list.contains(list.items(models), name) {
+        list.push(models, name);
+      }
+    }
+    if kind.ok && kind.value.kind == "result" {
+      const end = json.decode<Ending>(line);
+      results = results + if_(end.ok, 1, 2);
+      final = end.value;
+      stated = strings.contains(line, "\"input_tokens\":") && strings.contains(line, "\"total_cost_usd\":");
+    }
+  }
+  if results != 1 {
+    it.models = list.items(models);
+    it.why = if_(it.why == "", "it ended without one whole result", it.why);
+    return (it, false);
+  }
+  const used = final.usage;
+  it.models = list.items(models);
+  it.tokens = used.input_tokens + used.output_tokens + used.cache_creation_input_tokens;
+  it.cached = used.cache_read_input_tokens;
+  it.cost = final.total_cost_usd;
+  const others = list.filter(it.models, (m: string) => !isModel(asked, m));
+  const failed = final.is_error || final.subtype != "success";
+  // `<synthetic>` is the program itself speaking, when no model did.
+  const silent = len(list.filter(it.models, (m: string) => m != "<synthetic>")) == 0 && len(it.models) > 0;
+  const free = failed && silent && stated && it.tokens + it.cached == 0 && final.total_cost_usd == 0.0;
+  if it.why != "" && !failed {
+    return (it, false);
+  }
+  if failed {
+    it.why = "it reported an error (" + plain(final.subtype) + "): " + strings.substring(plain(final.result), 0, 300);
+    return (it, free);
+  }
+  if len(it.models) == 0 || len(others) > 0 {
+    it.why = "asked for " + asked + ", and the answer came from " + if_(len(others) == 0, "nobody knows whom", list.join(others, ", "));
+    return (it, false);
+  }
+  return (applyOpinion(it, final.structured_output), false);
+}
+
+fn claudeAdapter() -> Adapter {
+  return Adapter(
+    name: "claude",
+    cli: "claude",
+    stripEnv: ["CLAUDE_CODE_EFFORT_LEVEL"],
+    ownsModel: claudeOwnsModel,
+    validModel: claudeValidModel,
+    sameModel: claudeSameModel,
+    command: claudeCommand,
+    parse: understoodClaude
+  );
+}
+
+fn agyOwnsModel(model: string) -> bool {
+  return strings.hasPrefix(model, "gemini-");
+}
+
+fn agyValidModel(model: string) -> bool {
+  if model == "" || model != strings.toLower(model) || strings.contains(model, "[") || strings.hasPrefix(model, "-") || strings.hasSuffix(model, "-") {
+    return false;
+  }
+  if strings.hasPrefix(model, "gemini-") {
+    return len(model) > 7;
+  }
+  return !only(strings.replace(model, "-", "a"), "abcdefghijklmnopqrstuvwxyz");
+}
+
+// Whether the model `agy` reported matches what was asked: exact id, id-effort, or id-YYYYMMDD.
+fn agySameModel(asked: string, effort: string, seen: string) -> bool {
+  const name = strings.split(asked, "[")[0];
+  const date = strings.trimPrefix(seen, name + "-");
+  const dated = date != seen && len(date) == 8 && only(date, "0123456789");
+  const suffixed = effort != "" && seen == name + "-" + effort;
+  return name != "" && (seen == name || suffixed || dated);
+}
+
+fn agySettings() -> string {
+  return "{\"enableTerminalSandbox\":true,\"permissions\":{\"deny\":[\"command(*)\",\"download_url(*)\",\"execute_url(*)\",\"mcp(*)\",\"read_url(*)\",\"write_file(*)\"]},\"toolPermission\":\"request-review\"}";
+}
+
+// Read-only headless `agy`: omits `--print` (on agy 1.6.x `--print` requires a prompt argument and swallows the next flag; piping stdin with `--input-format text` enters print mode and reads the prompt from stdin) and omits `--disable-slash-commands` (which on agy 1.6.x causes `--mode plan` to be ignored).
+fn agyCommand(log: string, model: string, effort: string, jsonSchema: string) -> []string {
+  const args = strings.fields("--input-format text --output-format json --no-server --mode plan --sandbox");
+  const own = [
+    "--settings",
+    agySettings(),
+    "--model",
+    model,
+    "--effort",
+    effort,
+    "--json-schema",
+    jsonSchema
+  ];
+  return list.flatten([["bash", "-c", "exec agy \"$@\" > \"$0\"", log], args, own]);
+}
+
+// Reads what `agy --output-format json` printed.
+fn understoodAgy(asks: Review, log: string, asked: string, effort: string) -> (Review, bool) {
+  let it = asks;
+  const trimmed = strings.trim(log);
+  const end = if_(
+    strings.hasPrefix(trimmed, "{"),
+    json.decode<AgyEnding>(trimmed),
+    err("not an object")
+  );
+  if !end.ok {
+    it.why = if_(it.why == "", "it ended without one whole result", it.why);
+    return (it, false);
+  }
+  const e = end.value;
+  // agy reports thinking_tokens inside output_tokens and excludes cache_read_tokens from input_tokens.
+  it.tokens = e.usage.input_tokens + e.usage.output_tokens;
+  it.cached = e.usage.cache_read_tokens;
+  it.cost = 0.0;
+  const seen = plain(e.model);
+  const hasModel = strings.contains(trimmed, "\"model\":");
+  if seen != "" {
+    it.models = [seen];
+  } else if hasModel {
+    it.models = ["a model without a name"];
+  }
+  const failed = e.status != "SUCCESS" || e.error != "";
+  const stated = strings.contains(trimmed, "\"input_tokens\":");
+  const free = failed && e.num_turns == 0 && stated && it.tokens + it.cached == 0;
+  if it.why != "" && !failed {
+    return (it, false);
+  }
+  if failed {
+    const detail = if_(e.error != "", plain(e.error), plain(e.response));
+    it.why = "it reported an error (" + plain(e.status) + "): " + strings.substring(detail, 0, 300);
+    return (it, free);
+  }
+  if seen != "" && !agySameModel(asked, effort, seen) {
+    it.why = "asked for " + asked + ", and the answer came from " + seen;
+    return (it, false);
+  }
+  if seen == "" && hasModel {
+    it.why = "asked for " + asked + ", and the answer came from a model without a name";
+    return (it, false);
+  }
+  if seen == "" {
+    it.notes = list.concat(it.notes, ["agy did not report which model answered"]);
+  }
+  const hasStructured = e.structured_output.verdict != "" || e.structured_output.summary != "" || e.structured_output.newly_accepts != "" || len(e.structured_output.findings) > 0;
+  if hasStructured {
+    return (applyOpinion(it, e.structured_output), false);
+  }
+  const body = strings.trim(e.response);
+  const own = json.decode<Opinion>(body);
+  if !own.ok {
+    if body == "" && len(e.denied_actions) > 0 {
+      it.why = "it returned no answer after denying " + str(len(e.denied_actions)) + " actions";
+    } else {
+      it.why = "its answer is not whole: a verdict, a summary and what the change newly accepts are needed";
+    }
+    return (it, false);
+  }
+  return (applyOpinion(it, own.value), false);
+}
+
+fn agyAdapter() -> Adapter {
+  return Adapter(
+    name: "agy",
+    cli: "agy",
+    stripEnv: [],
+    ownsModel: agyOwnsModel,
+    validModel: agyValidModel,
+    sameModel: agySameModel,
+    command: agyCommand,
+    parse: understoodAgy
+  );
+}

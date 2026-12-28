@@ -94,12 +94,11 @@ It also has hooks, which run `nen hook`:
 
 ### Review
 
-A reviewer is a model and an effort, such as `fable:medium`, that did not write the change. The model is `fable`, `opus`, `sonnet`, `haiku` or a full model id. `nen review` needs the
-[Claude Code](https://code.claude.com/docs) program, `claude`, signed in. It uses your account, so what it may spend is part of what you approve:
+A reviewer is a model and an effort, such as `fable:medium` or `gemini-4-neon:medium` (or with an explicit provider prefix, `claude/fable:medium` or `agy/gemini-4-neon:medium`), that did not write the change. Unprefixed `gemini-*` models run through the Antigravity CLI (`agy`); other unprefixed models (`fable`, `opus`, `sonnet`, `haiku`, or a full model id) run through [Claude Code](https://code.claude.com/docs) (`claude`). `nen doctor` checks both CLIs as optional for `review`, so a machine with `agy` alone stays green. Reviews use your signed-in account, so what they may spend is part of what you approve:
 `nen begin` takes `--reviewer` once for each, and `--review-calls` for all of them together. Without that number each gets one call.
 
 - **Several read at once**, and each has its own record. `--reviewer` picks one of those that are approved.
-- **It can only read**, in a fresh checkout, and it loads none of the hooks, settings or `CLAUDE.md` that the change may have written. Uncommitted work is not read, and is named.
+- **It can only read**, in a fresh checkout. `claude` loads none of the hooks, settings or `CLAUDE.md` that the change may have written; `agy` runs in `--mode plan --sandbox` with a read-only `--settings` deny policy. Uncommitted work is not read, and is named.
 - **It always says what the change newly accepts**, beside what it found. A blocking finding is red, a minor one is only shown.
 - **No whole answer is no verdict:** a time limit, an error, a file it changed, or another model than the one asked for is 2.
 - **A finished review is kept** for that change, also when your branch takes in newer commits of the main branch, as last fetched, and git puts the same change on them without a conflict.

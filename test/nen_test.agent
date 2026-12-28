@@ -81,6 +81,32 @@ fn aModelIsKnownByItsName() -> Result<bool> {
   return ok(true);
 }
 
+@test
+fn adaptersResolveAndValidateModels() -> Result<bool> {
+  try test.isTrue(list.contains(nen.adapterCLIs(), "claude"), "claude registered");
+  try test.isTrue(list.contains(nen.adapterCLIs(), "agy"), "agy registered");
+  const c1 = try nen.resolveAdapter("fable:medium");
+  try test.equalStr(c1.adapter.name, "claude");
+  try test.equalStr(c1.model, "fable");
+  const c2 = try nen.resolveAdapter("claude/opus:low");
+  try test.equalStr(c2.adapter.name, "claude");
+  try test.equalStr(c2.model, "opus");
+  const a1 = try nen.resolveAdapter("gemini-4-neon:medium");
+  try test.equalStr(a1.adapter.name, "agy");
+  try test.equalStr(a1.model, "gemini-4-neon");
+  const a2 = try nen.resolveAdapter("agy/gemini-helium:low");
+  try test.equalStr(a2.adapter.name, "agy");
+  try test.equalStr(a2.model, "gemini-helium");
+  try test.isTrue(!nen.resolveAdapter("other/model-1:low").ok, "unknown provider");
+  for one in [("gemini-4-neon", "medium", "gemini-4-neon"), ("gemini-4-neon", "medium", "gemini-4-neon-medium"), ("gemini-4-neon", "medium", "gemini-4-neon-20261201")] {
+    try test.isTrue(nen.agySameModel(one.0, one.1, one.2), one.2);
+  }
+  for one in [("gemini-4-neon", "medium", "gemini-4-neon-low"), ("gemini-4-neon", "medium", "gemini-helium-medium"), ("gemini-4-neon", "medium", "gemini-4-neon-2"), ("gemini-4-neon", "medium", "")] {
+    try test.isTrue(!nen.agySameModel(one.0, one.1, one.2), one.0 + " is not " + one.2);
+  }
+  return ok(true);
+}
+
 // NEN_T_REPO is a repository that evidence-test.sh made for this.
 fn given(path: string) -> Result<string> @declassify {
   try test.isTrue(path != "", "NEN_T_REPO is not set");

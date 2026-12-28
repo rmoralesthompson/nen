@@ -42,6 +42,7 @@ struct AgyEnding {
   error: string;
   num_turns: int;
   usage: AgyUsage;
+  structured_output: Opinion;
   denied_actions: []AgyDenied;
 }
 
@@ -216,9 +217,9 @@ fn agySettings() -> string {
   return "{\"enableTerminalSandbox\":true,\"permissions\":{\"deny\":[\"command(*)\",\"download_url(*)\",\"execute_url(*)\",\"mcp(*)\",\"read_url(*)\",\"write_file(*)\"]},\"toolPermission\":\"request-review\"}";
 }
 
-// Read-only headless `agy`: omits `--disable-slash-commands`, which on agy 1.6.x causes `--mode plan` to be ignored.
+// Read-only headless `agy`: omits `--print` (on agy 1.6.x `--print` requires a prompt argument and swallows the next flag; piping stdin with `--input-format text` enters print mode and reads the prompt from stdin) and omits `--disable-slash-commands` (which on agy 1.6.x causes `--mode plan` to be ignored).
 fn agyCommand(log: string, model: string, effort: string, jsonSchema: string) -> []string {
-  const args = strings.fields("--print --input-format text --output-format json --no-server --mode plan --sandbox");
+  const args = strings.fields("--input-format text --output-format json --no-server --mode plan --sandbox");
   const own = [
     "--settings",
     agySettings(),
@@ -278,6 +279,10 @@ fn understoodAgy(asks: Review, log: string, asked: string, effort: string) -> (R
   }
   if seen == "" {
     it.notes = list.concat(it.notes, ["agy did not report which model answered"]);
+  }
+  const hasStructured = e.structured_output.verdict != "" || e.structured_output.summary != "" || e.structured_output.newly_accepts != "" || len(e.structured_output.findings) > 0;
+  if hasStructured {
+    return (applyOpinion(it, e.structured_output), false);
   }
   const body = strings.trim(e.response);
   const own = json.decode<Opinion>(body);

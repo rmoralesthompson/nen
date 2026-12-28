@@ -21,16 +21,27 @@ STUB
 cat > "$SCRATCH/bin/agy" <<'AGYSTUB' && chmod +x "$SCRATCH/bin/agy"
 #!/usr/bin/env bash
 [ "$1" != --version ] || { echo "1.6.4 (stand-in)"; exit 0; }
-while [ $# -gt 0 ]; do case $1 in --model) model=$2 ;; --effort) effort=$2 ;; esac; all+=("$1"); shift; done
+while [ $# -gt 0 ]; do
+  case $1 in
+    --print|-p)
+      if [ $# -lt 2 ] || [[ "$2" == -* ]]; then
+        echo "Error: --print took \"${2:-}\" as its prompt" >&2; exit 2
+      fi ;;
+    --model) model=$2 ;;
+    --effort) effort=$2 ;;
+  esac
+  all+=("$1"); shift
+done
 echo "agy:$model:$effort" >> "$STUB/calls"; printf '%s\n' "${all[@]}" > "$STUB/args"; cat > "$STUB/brief"; pwd > "$STUB/cwd"; env > "$STUB/env"
-seen=$model-$effort status=SUCCESS errtext= turns=1 verdict=sound accepts=nothing findings= tokens=70 out_tokens=12 cached=30 denied= with_model=1
+seen=$model-$effort status=SUCCESS errtext= turns=1 verdict=sound accepts=nothing findings= tokens=70 out_tokens=12 cached=30 denied= with_model=1 with_structured=0
 finding() { printf '{"severity":"%s","path":"a.txt","line":3,"claim":"%s","reproduction":"run it"}' "$1" "${2:-it is wrong}"; }
 opinion() { printf '{"verdict":"%s","summary":"short","newly_accepts":"%s","findings":[%s]}' "$verdict" "$accepts" "$findings"; }
 ends() {
-  local resp model_field=""
+  local resp model_field="" struct_field=""
   resp=$(printf '%s' "${1-$(opinion)}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
   if [ "$with_model" = 1 ]; then model_field=$(printf '"model":"%s",' "$seen"); fi
-  printf '{"conversation_id":"conv-1","status":"%s",%s"response":%s,"error":"%s","num_turns":%s,"usage":{"input_tokens":%s,"output_tokens":%s,"thinking_tokens":5,"cache_read_tokens":%s,"total_tokens":%s},"denied_actions":[%s]}\n' "$status" "$model_field" "$resp" "$errtext" "$turns" "$tokens" "$out_tokens" "$cached" "$((tokens + out_tokens))" "$denied"
+  if [ "$with_structured" = 1 ]; then struct_field=$(printf '"structured_output":%s,' "$(opinion)"); fi
+  printf '{"conversation_id":"conv-1","status":"%s",%s%s"response":%s,"error":"%s","num_turns":%s,"usage":{"input_tokens":%s,"output_tokens":%s,"thinking_tokens":5,"cache_read_tokens":%s,"total_tokens":%s},"denied_actions":[%s]}\n' "$status" "$model_field" "$struct_field" "$resp" "$errtext" "$turns" "$tokens" "$out_tokens" "$cached" "$((tokens + out_tokens))" "$denied"
 }
 . "$STUB/act"
 AGYSTUB
@@ -270,7 +281,7 @@ agy_reviewer() {
   holds "routed to agy, not claude" grep -qxF 'agy:gemini-4-neon:medium' "$STUB/calls"
   holds "tokens count input + output without double-counting thinking or cache" grep -q '82 tokens' <<<"$out"
   agy_arg() { grep -qxF -- "$1" "$STUB/args"; }
-  holds "agy gets --print" agy_arg --print
+  holds "agy omits --print so stdin is the prompt" test "$(grep -cxF -- --print "$STUB/args")" -eq 0
   holds "agy reads prompt from stdin" agy_arg --input-format
   holds "agy emits json" agy_arg json
   holds "agy isolates server" agy_arg --no-server
@@ -281,6 +292,9 @@ agy_reviewer() {
   holds "agy gets --json-schema with newly_accepts" grep -q '"required":\[[^]]*"newly_accepts"' "$STUB/args"
   holds "agy gets the change on stdin" grep -qxF '+the-change' "$STUB/brief"
 
+  agy_answer 0 "agy: structured_output preferred over prose in response" 'with_structured=1; ends "Let me check.\n{\"verdict\":\"sound\"}"'
+  agy_answer 1 "agy: structured_output blocking finding" 'with_structured=1; verdict=unsound; findings=$(finding blocking); ends "prose before json"'
+  agy_answer 2 "agy: incomplete structured_output refused" 'with_structured=1; accepts=; ends "prose"'
   agy_answer 0 "agy: minor finding does not block" 'findings=$(finding minor); ends'; says "shown" "a.txt:3"
   agy_answer 1 "agy: blocking finding" 'verdict=unsound; findings=$(finding blocking); ends'
   agy_answer 1 "agy: blocking finding outranks sound verdict" 'findings=$(finding blocking); ends'

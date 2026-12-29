@@ -94,7 +94,36 @@ begin_fallback() {
   want 0 "begin still allows --review-calls 0 when no provider is available" env PATH="$NEITHER" "$NEN" begin spec.md --slice S1 --review-calls 0
 }
 
+unavailable_review_provider() {
+  init_repo unavailable_review
+  printf 'implement = ["agy/gemini-4-neon:high"]\nreview = ["agy/gemini-4-neon:medium", "agy/gemini-4-neon:high"]\n' > nen.toml
+  commit start
+  git checkout -q -b work
+
+  want 2 "begin refuses when configured review provider is missing and claude is installed" env PATH="$CLAUDE_ONLY" "$NEN" begin spec.md --slice S1
+  says "names unavailable model" "agy/gemini-4-neon:medium"
+  says "names installed provider" "claude"
+  says "names --reviewer option" "--reviewer"
+  says "names nen.toml option" "nen.toml"
+  says "names --review-calls 0 option" "--review-calls 0"
+
+  want 2 "begin refuses when no provider is installed" env PATH="$NEITHER" "$NEN" begin spec.md --slice S1
+  says "reports none installed" "none"
+  says "names --reviewer option when none installed" "--reviewer"
+  says "names --review-calls 0 option when none installed" "--review-calls 0"
+
+  want 0 "explicit --reviewer with missing provider is still accepted at begin" env PATH="$CLAUDE_ONLY" "$NEN" begin spec.md --slice S1 --reviewer agy/gemini-4-neon:high
+  holds "recorded explicit agy reviewer" bash -c "git log -1 --format=%B | grep -qxF 'Nen-Reviewer: agy/gemini-4-neon:high'"
+
+  want 0 "explicit --reviewer on installed provider succeeds" env PATH="$CLAUDE_ONLY" "$NEN" begin spec.md --slice S1 --reviewer claude/fable:medium
+  holds "recorded explicit claude reviewer" bash -c "git log -1 --format=%B | grep -qxF 'Nen-Reviewer: claude/fable:medium'"
+
+  want 0 "--review-calls 0 approves without review when configured provider is missing" env PATH="$CLAUDE_ONLY" "$NEN" begin spec.md --slice S1 --review-calls 0
+  holds "no reviewer trailer when --review-calls 0" test "$(git log -1 --format=%B | grep -c '^Nen-Reviewer: ')" -eq 0
+  holds "recorded zero review calls" bash -c "git log -1 --format=%B | grep -qxF 'Nen-Review-Calls: 0'"
+}
+
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
-[ $# -gt 0 ] || set -- missing_toml legacy_and_non_array begin_fallback
+[ $# -gt 0 ] || set -- missing_toml legacy_and_non_array begin_fallback unavailable_review_provider
 together "$@"
 done_testing

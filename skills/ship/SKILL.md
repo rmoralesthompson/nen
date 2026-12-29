@@ -22,6 +22,7 @@ Every command answers with its exit code, and that is what you report:
    that looks like chance is a finding: reproduce it before you run `nen ready --again`.
 4. **`nen review`** has the approved reviewers read the change. Commit nothing while it runs. Both this and `nen ready` can take minutes, so run
    them in the background.
+   - When starting a Neon high reviewer via `engram agent`, use `engram agent start "runtime=agy model=gemini-4-neon-high cwd=<worktree> profile=plan label=review" --context-file ... --task-file ... --timeout 60m` (in a detached `tmux` session for long turns, with all referenced files inside `cwd`; see the `engram` documentation, `docs/manual/agent.md`, for full instructions).
    - Check each finding at the source before you act on it.
    - A blocking one that holds: fix it with a test, commit, and go back to step 3.
    - Minor ones after a green review: leave the code and list them on the PR, because any new commit has neither evidence nor a review.

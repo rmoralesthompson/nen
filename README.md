@@ -151,8 +151,8 @@ An older kind of handoff, one file with a `## Revision:` history, reads back exa
 A required `nen.toml` at the repository root:
 
 ```toml
-implement = ["agy/gemini-4-neon:high", "agy/gemini-4-neon:medium"]   # required: ordered fallback models for implementation
-review = ["agy/gemini-4-neon:medium", "agy/gemini-4-neon:high"]      # required: ordered fallback models for review (`nen begin` picks the first available when --reviewer is omitted)
+implement = ["agy/gemini-4-neon:high", "agy/gemini-4-neon:medium", "claude/sonnet:medium"]   # required: ordered model options for implementation
+review = ["agy/gemini-4-neon:medium", "agy/gemini-4-neon:high", "claude/fable:medium"]       # required: ordered model options for review (`nen begin` picks the first available when --reviewer is omitted)
 prepare = "make bootstrap"   # optional: run first in the fresh checkout; part of what you approve
 limit = "10m"                # optional: for each command: s, m or h, up to 1h
 review_limit = "20m"         # optional: for each review, as it was when you approved
@@ -162,7 +162,7 @@ context_soft = "250000"      # optional: tokens in a Claude Code conversation be
 context_hard = "325000"      # optional: and before the second
 ```
 
-`nen` ships no built-in model defaults. `nen route [--step implement|review] [--json]` requires a valid `nen.toml`, probes which adapter CLIs (`claude`, `agy`) are installed on this machine, filters `implement` and `review` to available providers in priority order, and lists any configured models whose provider is missing.
+`nen` ships no built-in model defaults. `nen route [--step implement|review] [--json]` requires a valid `nen.toml`, probes which adapter CLIs (`claude`, `agy`) are installed on this machine, filters `implement` and `review` to available providers in priority order, and lists any configured models whose provider is missing. When `nen begin` omits `--reviewer` (and `--review-calls` is not `0`) and no configured `review` provider is installed, it exits `2` naming the unavailable models, the installed providers, and the explicit choices (`--reviewer`, updating `nen.toml`, or `--review-calls 0`). Explicit `--reviewer` flags are still accepted at `nen begin` time when the provider CLI is missing on this machine.
 
 Nen reads only this much TOML: single-line `name = "text"`, `name = 'text'`, and `name = ["a", "b"]` assignments, and comments. It refuses the rest instead of guessing.
 

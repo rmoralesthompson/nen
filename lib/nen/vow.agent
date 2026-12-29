@@ -142,7 +142,8 @@ fn approve(r: Repo, cwd: string, wish: Wish) -> Result<Approval> @effects(env, e
   if len(readers) == 0 && wish.calls != 0 {
     const [_, installed] = probeProviders();
     const picked = try routeFor(config, "review", installed);
-    try refuse(len(picked.options) == 0, "no review model in nen.toml has an available provider: " + list.join(picked.unavailable, ", "));
+    const available = if_(len(installed) == 0, "none", list.join(installed, ", "));
+    try refuse(len(picked.options) == 0, "no review model in nen.toml has an available provider: " + list.join(picked.unavailable, ", ") + " (installed providers: " + available + "; pass --reviewer <provider/model:effort>, add an option to nen.toml, or pass --review-calls 0)");
     readers = [picked.options[0]];
   }
   try reviewers(readers);

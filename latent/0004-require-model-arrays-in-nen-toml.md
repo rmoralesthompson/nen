@@ -2,6 +2,7 @@
 
 **Size** — slice: one PR
 **Status** — draft
+**Approved** — S1, 2026-12-29 03:21:25 UTC
 
 ## Why
 

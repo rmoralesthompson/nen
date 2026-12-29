@@ -219,7 +219,7 @@ fn current(r: Repo) -> Result<Vow> @effects(env, exec) @assumes(Approval, "04ac5
   return ok(Vow(now: mine[0], others: list.items(others)));
 }
 
-fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @effects(env, exec) @assumes(Approval, "04ac5edb") @assumes(File, "5202f844") @assumes(Repo, "156df4c2") @assumes(Settings, "88150da7") @assumes(finishLine, "26080ac523c25c72f196fd493c22be10") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") @assumes(packed, "58eb91cb8bc19fb1f196fd49ece8c0c2") @assumes(refuse, "a0f0829f8bc19fb1f196fd493c22be10") @assumes(settings, "33eb86788bc19fb1f196fd493c22be10") @assumes(show, "e2d5a14923c25c72f196fd493c22be10") @assumes(trailer, "e460dc548bc19fb1f196fd493c22be10") @assumes(trailers, "320f228c8bc19fb1f196fd493c22be10") {
+fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @effects(env, exec) @assumes(Approval, "04ac5edb") @assumes(File, "5202f844") @assumes(Repo, "156df4c2") @assumes(Settings, "ea9b3748") @assumes(finishLine, "26080ac523c25c72f196fd493c22be10") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") @assumes(packed, "58eb91cb8bc19fb1f196fd49ece8c0c2") @assumes(refuse, "a0f0829f8bc19fb1f196fd493c22be10") @assumes(settings, "dc8a891f8bc19fb1f196fd493c22be10") @assumes(show, "e2d5a14923c25c72f196fd493c22be10") @assumes(trailer, "e460dc548bc19fb1f196fd493c22be10") @assumes(trailers, "320f228c8bc19fb1f196fd493c22be10") {
   const about = trailer(message, "Nen-Slice");
   const cut = if_(strings.contains(about, "#"), strings.indexOf(about, "#"), len(about));
   const spec = strings.substring(about, 0, cut);

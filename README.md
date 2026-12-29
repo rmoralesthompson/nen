@@ -154,12 +154,15 @@ An optional `nen.toml` at the root:
 prepare = "make bootstrap"   # run first in the fresh checkout; part of what you approve
 limit = "10m"                # for each command: s, m or h, up to 1h
 reviewers = "fable:medium"   # for `begin` when it names none, with spaces between
+routing = "implement=claude/sonnet:medium,agy/gemini-4-neon:medium review=claude/fable:medium,agy/gemini-4-neon:medium"  # per-step model options (`nen route`)
 review_limit = "20m"         # for each review, as it was when you approved
 review_tokens = "200000"     # more than this is reported; also as you approved it
 specs = "latent"             # folders with numbered specs, with spaces between; new ones go to the first
 context_soft = "250000"      # tokens in a Claude Code conversation before the first notice
 context_hard = "325000"      # and before the second
 ```
+
+`nen route [--step implement|review] [--json]` probes which adapter CLIs (`claude`, `agy`) are installed on this machine, resolves `routing` (or each installed adapter's built-in defaults when `routing` is unset), filters options to available providers, and lists any configured models whose provider is missing.
 
 Nen reads only this much TOML: one `name = "text"` or `name = 'text'` to a line, and comments. It refuses the rest instead of guessing.
 

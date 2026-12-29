@@ -1,0 +1,91 @@
+// Provider-aware model routing for selection steps (implement, review).
+import io;
+import json;
+import list;
+import strings;
+
+struct ProviderStatus {
+  name: string;
+  cli: string;
+  available: bool;
+}
+
+struct StepRoute {
+  step: string;
+  source: string;
+  options: []string;
+  unavailable: []string;
+}
+
+struct RouteReport {
+  providers: []ProviderStatus;
+  steps: []StepRoute;
+}
+
+fn routeFor(rules: []RouteRule, step: string, installed: []string) -> Result<StepRoute> {
+  const matched = list.filter(rules, (r: RouteRule) => r.step == step);
+  let options = list.new<string>();
+  let unavailable = list.new<string>();
+  if len(matched) > 0 {
+    for m in matched[0].models {
+      const picked = try resolveAdapter(m);
+      if list.contains(installed, picked.adapter.name) {
+        list.push(options, m);
+      } else {
+        list.push(unavailable, m);
+      }
+    }
+    return ok(StepRoute(step: step, source: "nen.toml", options: list.items(options), unavailable: list.items(unavailable)));
+  }
+  for a in adapters() {
+    if list.contains(installed, a.name) {
+      for m in a.models {
+        list.push(options, m);
+      }
+    }
+  }
+  return ok(StepRoute(step: step, source: "default", options: list.items(options), unavailable: []));
+}
+
+fn route(job: Job) -> Result<int> @effects(env, exec, fs) {
+  let statuses = list.new<ProviderStatus>();
+  let installed = list.new<string>();
+  for a in adapters() {
+    const found = call(program("/", [a.cli, "--version"]), a.cli);
+    list.push(
+      statuses,
+      ProviderStatus(name: a.name, cli: a.cli, available: found.ok)
+    );
+    if found.ok {
+      list.push(installed, a.name);
+    }
+  }
+  let rules: []RouteRule = [];
+  const here = open(job.cwd);
+  if here.ok {
+    const config = try load(here.value.root);
+    rules = config.routing;
+  }
+  const wantStep = option_(job, "--step");
+  const steps = if_(wantStep == "", routeSteps(), [wantStep]);
+  const avail = list.items(installed);
+  let rows = list.new<StepRoute>();
+  for step in steps {
+    list.push(rows, try routeFor(rules, step, avail));
+  }
+  const report = RouteReport(providers: list.items(statuses), steps: list.items(rows));
+  if has(job, "--json") {
+    io.println(json.encode(report));
+    return ok(0);
+  }
+  for p in report.providers {
+    io.println("provider " + p.name + ": " + if_(p.available, "available (" + p.cli + ")", "missing (" + p.cli + ")"));
+  }
+  for s in report.steps {
+    io.println(s.step + " (" + s.source + "): " + if_(len(s.options) == 0, "none", list.join(s.options, ", ")));
+    if len(s.unavailable) > 0 {
+      io.println("  unavailable (provider missing): " + list.join(s.unavailable, ", "));
+    }
+  }
+  return ok(0);
+}

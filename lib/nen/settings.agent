@@ -6,15 +6,50 @@ import fs;
 import list;
 import strings;
 
+struct RouteRule {
+  step: string;
+  models: []string;
+}
+
 struct Settings {
   prepare: string;
   limit: int;
   specs: []string;
   reviewers: []string;
+  routing: []RouteRule;
   reviewLimit: int;
   reviewTokens: int;
   soft: int;
   hard: int;
+}
+
+fn routeSteps() -> []string {
+  return ["implement", "review"];
+}
+
+fn parseRouting(text: string) -> Result<[]RouteRule> {
+  if strings.trim(text) == "" {
+    return ok([]);
+  }
+  let rules = list.new<RouteRule>();
+  let seen = list.new<string>();
+  for entry in strings.fields(text) {
+    const at = strings.indexOf(entry, "=");
+    try refuse(at < 1, "nen.toml: routing entry must be step=model:effort,...: " + entry);
+    const step = strings.substring(entry, 0, at);
+    const rhs = strings.substring(entry, at + 1, len(entry));
+    try refuse(!list.contains(routeSteps(), step), "nen.toml: routing has unknown step " + step + ": expected " + list.join(routeSteps(), " or "));
+    try refuse(
+      list.contains(list.items(seen), step),
+      "nen.toml: routing sets " + step + " twice"
+    );
+    list.push(seen, step);
+    const models = strings.split(rhs, ",");
+    try refuse(len(models) == 0 || list.contains(models, ""), "nen.toml: routing for " + step + " has an empty model");
+    try reviewers(models);
+    list.push(rules, RouteRule(step: step, models: models));
+  }
+  return ok(list.items(rules));
 }
 
 fn load(folder: string) -> Result<Settings> @effects(fs) {
@@ -31,6 +66,7 @@ fn settings(text: string) -> Result<Settings> {
   let limit = "10m";
   let specs = "latent";
   let readers = "";
+  let routingText = "";
   let reviewLimit = "20m";
   let reviewTokens = "200000";
   let soft = "250000";
@@ -42,7 +78,7 @@ fn settings(text: string) -> Result<Settings> {
       const at = strings.indexOf(row, "=");
       const name = strings.trim(strings.substring(row, 0, at));
       try refuse(at < 1, "nen.toml cannot be read: " + row);
-      try refuse(!list.contains(["prepare", "limit", "specs", "reviewers", "review_limit", "review_tokens", "context_soft", "context_hard"], name), "nen.toml has a setting nen does not know: " + name);
+      try refuse(!list.contains(["prepare", "limit", "specs", "reviewers", "routing", "review_limit", "review_tokens", "context_soft", "context_hard"], name), "nen.toml has a setting nen does not know: " + name);
       const twice = list.contains(list.items(seen), name);
       try refuse(twice, "nen.toml sets " + name + " twice");
       list.push(seen, name);
@@ -52,6 +88,7 @@ fn settings(text: string) -> Result<Settings> {
       limit = if_(name == "limit", value.value, limit);
       specs = if_(name == "specs", value.value, specs);
       readers = if_(name == "reviewers", value.value, readers);
+      routingText = if_(name == "routing", value.value, routingText);
       reviewLimit = if_(name == "review_limit", value.value, reviewLimit);
       reviewTokens = if_(name == "review_tokens", value.value, reviewTokens);
       soft = if_(name == "context_soft", value.value, soft);
@@ -64,7 +101,7 @@ fn settings(text: string) -> Result<Settings> {
   try refuse(len(odd) > 0, "nen.toml: specs is one or more folders of this repository, with spaces between them");
   const caps_ = [try whole("context_soft", soft), try whole("context_hard", hard)];
   try refuse(caps_[0] < 1 || caps_[0] > caps_[1], "nen.toml: context_soft is more than nothing, and at most context_hard");
-  return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, reviewers: strings.fields(readers), reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: try whole("review_tokens", reviewTokens), soft: caps_[0], hard: caps_[1]));
+  return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, reviewers: strings.fields(readers), routing: try parseRouting(routingText), reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: try whole("review_tokens", reviewTokens), soft: caps_[0], hard: caps_[1]));
 }
 
 fn whole(name: string, text: string) -> Result<int> {

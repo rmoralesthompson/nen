@@ -119,6 +119,14 @@ fn verbs() -> []Verb {
       needs: []
     ),
     Verb(
+      name: "route",
+      about: "show available providers and model options for selection steps",
+      usage: " [--step implement|review] [--json]",
+      takes: ["--step"],
+      flags: ["--json"],
+      needs: []
+    ),
+    Verb(
       name: "doctor",
       about: "say what this machine has and lacks",
       usage: "",
@@ -194,6 +202,8 @@ fn parsed(args: []string, home: string) -> Result<Job> {
   }
   const calls = strings.parseInt(option_(job, "--review-calls"));
   try refuse(has(job, "--review-calls") && (!calls.ok || calls.value < 0), "--review-calls takes a number");
+  const step = option_(job, "--step");
+  try refuse(has(job, "--step") && !list.contains(routeSteps(), step), "--step takes " + list.join(routeSteps(), " or "));
   try reviewers(all(job, "--reviewer"));
   return ok(job);
 }

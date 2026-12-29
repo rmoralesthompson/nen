@@ -25,7 +25,7 @@ Every command answers with its exit code, and that is what you report:
    - Check each finding at the source before you act on it.
    - A blocking one that holds: fix it with a test, commit, and go back to step 3.
    - Minor ones after a green review: leave the code and list them on the PR, because any new commit has neither evidence nor a review.
-   - When the calls are used up and the last commit has no review, say so and ask. Only the person can approve more.
+   - When the calls are used up and the last commit has no review, say so and ask. Only the person can approve more; run `nen route --step review` whenever presenting reviewer options to choose from.
 5. **`nen draft --title "..." --details FILE`** pushes and writes the evidence on the PR. The details are your own text: why, what changed, what was
    not verified, and the minor findings. Post it also when the answer is red or 2 and you cannot get further: a PR that says so is worth more
    than silence.

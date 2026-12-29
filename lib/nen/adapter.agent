@@ -6,6 +6,7 @@ import strings;
 struct Adapter {
   name: string;
   cli: string;
+  models: []string;
   stripEnv: []string;
   ownsModel: fn(string) -> bool;
   validModel: fn(string) -> bool;
@@ -181,6 +182,7 @@ fn claudeAdapter() -> Adapter {
   return Adapter(
     name: "claude",
     cli: "claude",
+    models: ["claude/sonnet:medium", "claude/fable:medium", "claude/opus:medium", "claude/haiku:low"],
     stripEnv: ["CLAUDE_CODE_EFFORT_LEVEL"],
     ownsModel: claudeOwnsModel,
     validModel: claudeValidModel,
@@ -301,6 +303,7 @@ fn agyAdapter() -> Adapter {
   return Adapter(
     name: "agy",
     cli: "agy",
+    models: ["agy/gemini-4-neon:medium", "agy/gemini-4-neon:high"],
     stripEnv: [],
     ownsModel: agyOwnsModel,
     validModel: agyValidModel,

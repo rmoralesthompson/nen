@@ -228,6 +228,9 @@ fn work(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   if job.action == "doctor" {
     return doctor(job);
   }
+  if job.action == "route" {
+    return route(job);
+  }
   if job.action == "spec new" {
     return newSpec(try open(job.cwd), option_(job, ""));
   }

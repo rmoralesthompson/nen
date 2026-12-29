@@ -8,8 +8,7 @@ description: Turn an ask into a spec with a finish line that can fail, and get i
 The result is a committed spec whose finish line a machine can check, and one yes from the person that covers the work up to a finished
 draft PR. If the ask needs no PR, say so in a line and just do it.
 
-1. **Read first.** Look at the code, the project's rules and earlier specs. Ask the person only what those do not answer and what
-   changes the result, all of it at once.
+1. **Read first.** Look at the code, the project's rules and earlier specs, and run `nen route` to see which providers are installed and which model options the repository configures for `implement` and `review`. Ask the person only what those do not answer and what changes the result, all of it at once.
 2. **Take a number:** `nen spec new "A short title"` prints the file's path. Never number one by hand.
 3. **Write it short:** why, what will be true afterwards, what is left out, the traps you found, and the slices. One slice is one PR. A
    small change is one slice.
@@ -19,13 +18,11 @@ draft PR. If the ask needs no PR, say so in a line and just do it.
    - Name tests that do not exist yet if the slice is to write them.
    - It has to work in a fresh checkout. What that needs first is `prepare` in `nen.toml`.
    - What only a person can judge does not go in the block. Say so beside it.
-5. **Ask once.** Show the person the slice, its finish line word for word, what is left out, the reviewers and how many calls they may
-   make on the person's account, and that a draft PR will be pushed. One `fable:medium` with one call is enough for most slices. Give your
-   recommendation, then wait for the answer. An earlier "sounds good" to an idea is not this yes.
+5. **Ask once.** Show the person the slice, its finish line word for word, what is left out, the available provider-filtered model options from `nen route` for implementing and reviewing (noting any repo-configured options whose provider is missing), how many review calls they may make on the person's account, and that a draft PR will be pushed. Give your recommendation from the available options, then wait for the answer. An earlier "sounds good" to an idea is not this yes.
 6. **After the yes,** be on a branch for the slice, not on the main branch. Commit the spec, then run
 
    ```sh
-   nen begin latent/0001-a-short-title.md --slice S1 --reviewer fable:medium --review-calls 1 --draft-pr
+   nen begin latent/0001-a-short-title.md --slice S1 --reviewer <provider/model:effort> --review-calls 1 --draft-pr
    ```
 
    with exactly what was approved: leave out `--draft-pr` or the reviewer if the person did. `nen begin` records the yes. It does not

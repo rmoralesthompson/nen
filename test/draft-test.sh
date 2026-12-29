@@ -63,8 +63,8 @@ red_answers() {
   "$NEN" ready --again >/dev/null 2>&1; mode nostatus; want 1 "green, then red" "$NEN" draft; says "a success that GitHub does not let go is named" 'an earlier `success` still stands'
   mode nostatus noread; want 1 "or cannot be asked about" "$NEN" draft; says "which is said" "is not known"
   mode; want 1 "or is replaced" "$NEN" draft; mode nostatus; want 1 "and then" "$NEN" draft; if grep -q "still stands" <<<"$out"; then fail "a failure is named as a success"; else pass; fi; mode
-  slice changed true; echo 'prepare = "true"' > nen.toml; commit; "$NEN" ready >/dev/null 2>&1; want 2 "a prepare that nobody approved" "$NEN" draft; body; has "is said" "prepare changed"
-  slice copied true; echo 'prepare = "true"' > nen.toml; commit; "$NEN" begin spec.md --slice S1 --draft-pr >/dev/null
+  slice changed true; with_toml 'prepare = "true"'; commit; "$NEN" ready >/dev/null 2>&1; want 2 "a prepare that nobody approved" "$NEN" draft; body; has "is said" "prepare changed"
+  slice copied true; with_toml 'prepare = "true"'; commit; "$NEN" begin spec.md --slice S1 --review-calls 0 --draft-pr >/dev/null
   message=$(git log -1 --format=%B | sed 's/^Nen-Branch: .*/Nen-Branch: work-2/'); git commit -q --amend -m "$message"; git checkout -q -b work-2; want 0 "green on another branch" "$NEN" ready; git checkout -q work
   want 2 "which approved a prepare that this one did not" "$NEN" ready; git checkout -q work-2; "$NEN" ready --again >/dev/null 2>&1; git checkout -q work; want 2 "is not green here" "$NEN" draft; body; has "and it says why" "prepare changed"
   slice settings true; echo 'prepair = "true"' > nen.toml; commit; "$NEN" ready >/dev/null 2>&1; want 2 "settings that do not read" "$NEN" draft; body; has "leave no record" "no record"
@@ -89,7 +89,7 @@ red_answers() {
   slice failed true --reviewer fable:medium; echo 'exit 3' > "$HUB/review"; "$NEN" ready >/dev/null 2>&1; "$NEN" review >/dev/null 2>&1; want 2 "a review that came to nothing" "$NEN" draft; body; has "says why" "exit 3"
   slice moved true --reviewer fable:medium; "$NEN" review >/dev/null 2>&1; git checkout -q main; echo x > x; commit; git push -q origin main; git checkout -q work; git merge -q -m merge main
   "$NEN" ready >/dev/null 2>&1; want 0 "a review from before the base moved" "$NEN" draft; body; has "says so" "only the base moved"
-  slice twice true; sleep 1; "$NEN" begin spec.md --slice S1 --draft-pr >/dev/null; "$NEN" ready >/dev/null 2>&1; want 0 "a second approval" "$NEN" draft; body; has "is not silent" "2 approvals"
+  slice twice true; sleep 1; "$NEN" begin spec.md --slice S1 --review-calls 0 --draft-pr >/dev/null; "$NEN" ready >/dev/null 2>&1; want 0 "a second approval" "$NEN" draft; body; has "is not silent" "2 approvals"
 }
 
 one_pull_request() {
@@ -128,7 +128,7 @@ no_answer() {
 }
 
 refusals() {
-  slice unasked true; "$NEN" begin spec.md --slice S1 >/dev/null; want 2 "a draft PR that nobody approved" "$NEN" draft; holds "asks GitHub nothing" test ! -e "$HUB/calls"; holds "and pushes nothing" test -z "$(pushed)"
+  slice unasked true; "$NEN" begin spec.md --slice S1 --review-calls 0 >/dev/null; want 2 "a draft PR that nobody approved" "$NEN" draft; holds "asks GitHub nothing" test ! -e "$HUB/calls"; holds "and pushes nothing" test -z "$(pushed)"
   slice onmain true; mode default; want 2 "the main branch" "$NEN" draft; holds "is not pushed" test -z "$(pushed)"; holds "nor written to" test "$(writes)" -eq 0
   slice theirs true; git push -q origin main:work; git --git-dir "$HUB/origin.git" symbolic-ref HEAD refs/heads/work; want 2 "the main branch of where it is pushed, whatever GitHub shows" "$NEN" draft; holds "is not pushed either" test "$(pushed)" = "$(git rev-parse main)"
   slice elsewhere true; mode elsewhere; want 2 "GitHub shows another commit than the one pushed" "$NEN" draft; holds "gets no evidence" test "$(writes)" -eq 0

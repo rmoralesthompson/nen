@@ -23,14 +23,14 @@ answers() {
     want 2 "$op, a program inside it ended by $sign" "$NEN" $op
   done
   repo "slowly-$op" "trap 'sleep 1.5; touch \"\$ENDED\"; exit' TERM; sleep $nap & wait"
-  printf 'limit = "1s"\n' > nen.toml && commit
+  with_toml 'limit = "1s"' && commit
   want 2 "$op, needs time to end" env ENDED="$SCRATCH/ended" "$NEN" $op; holds "$op gives it that time" test -f "$SCRATCH/ended"
   repo "slow-$op" 'sleep 30'
-  printf 'limit = "1s"\n' > nen.toml && commit
+  with_toml 'limit = "1s"' && commit
   SECONDS=0; want 2 "$op, past its limit" "$NEN" $op; says "$op, past its limit" "limit"
   if [ "$SECONDS" -lt 15 ]; then pass; else fail "$op took $SECONDS s for a 1 s limit"; fi
   repo "stubborn-$op" "trap '' TERM; sleep $nap & wait; sleep $nap"
-  printf 'limit = "1s"\n' > nen.toml && commit
+  with_toml 'limit = "1s"' && commit
   SECONDS=0; want 2 "$op, ignores the stop signal" "$NEN" $op
   if [ "$SECONDS" -lt 20 ]; then pass; else fail "$op waited $SECONDS s for a command that ignores TERM"; fi
   if pgrep -f "^sleep $nap\$" >/dev/null; then fail "$op left a process behind"; pkill -f "^sleep $nap\$"; else pass; fi
@@ -56,7 +56,7 @@ the_approval() {
   want 2 "a shallow clone that does not reach the approval's base" "$NEN" ready; says "a shallow clone" "--unshallow"
 
   repo dirtyspec 'true'; echo >> spec.md
-  want 2 "begin refuses a spec with uncommitted changes" "$NEN" begin spec.md --slice S1
+  want 2 "begin refuses a spec with uncommitted changes" "$NEN" begin spec.md --slice S1 --review-calls 0
   repo staged 'true'; echo mine > mine.txt; git add mine.txt
   want 0 "begin commits only the spec" "$NEN" begin spec.md --slice=S1 --reviewer fable:medium --reviewer=opus:low --review-calls 3 --draft-pr
   out=$(git log -1 --format=%B); says "the approval names each reviewer" "Nen-Reviewer: fable:medium"; says "and the second" "Nen-Reviewer: opus:low"
@@ -65,12 +65,12 @@ the_approval() {
   touch other.txt; want 0 "check with something staged" "$NEN" check
   holds "check does not touch the index" test "$(git diff --cached --name-only)" = mine.txt
   repo refused 'true'; before=$(git rev-parse HEAD); printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit
-  want 2 "an approval that git does not take" "$NEN" begin spec.md --slice S1
+  want 2 "an approval that git does not take" "$NEN" begin spec.md --slice S1 --review-calls 0
   holds "leaves the spec as it was" test -z "$(git status --porcelain)" -a "$(git rev-parse HEAD)" = "$before"
   repo helped 'true'; printf '#!/bin/sh\nsleep 3 &\n' > .git/hooks/post-commit; chmod +x .git/hooks/post-commit
-  want 0 "a hook that leaves something running does not undo an approval" "$NEN" begin spec.md --slice S1
+  want 0 "a hook that leaves something running does not undo an approval" "$NEN" begin spec.md --slice S1 --review-calls 0
   holds "and the tree is clean" test -z "$(git status --porcelain)"
-  repo badconfig 'true'; printf 'prepair = "x"\n' > nen.toml; commit; want 2 "begin refuses settings that do not read" "$NEN" begin spec.md --slice S1
+  repo badconfig 'true'; printf 'prepair = "x"\n' > nen.toml; commit; want 2 "begin refuses settings that do not read" "$NEN" begin spec.md --slice S1 --review-calls 0
   holds "and approves nothing" test "$(git log --format=%s | grep -c '^nen: approve')" -eq 1
   repo forged 'true'
   message=$(git log -1 --format=%B | sed 's/^Nen-Finish: .*/Nen-Finish: 0000/')
@@ -78,8 +78,9 @@ the_approval() {
   want 2 "an approval that does not match its own commit" "$NEN" ready; says "it says so" "does not match"
 
   git init -q -b main "$SCRATCH/crlf" && cd "$SCRATCH/crlf" && git config user.name t && git config user.email t@example.invalid
+  base_toml > nen.toml
   printf '# x\r\n\r\n## Done is\r\n\r\nS1:\r\n\r\n```sh\r\ntrue\r\n```\r\n' > spec.md; commit
-  want 0 "begin with Windows line endings" "$NEN" begin spec.md --slice S1
+  want 0 "begin with Windows line endings" "$NEN" begin spec.md --slice S1 --review-calls 0
   holds "keeps every other line as it was" test "$(git diff HEAD~1 --numstat | cut -f2)" = 0
   want 0 "and its commands run" "$NEN" ready
 }
@@ -95,20 +96,21 @@ the_finish_line() {
   repo gone 'true'; git rm -q spec.md && git commit -q -m gone
   want 2 "a deleted spec is never green" "$NEN" ready
   repo again 'false'; sed -i.bak 's/^false$/true/' spec.md && rm spec.md.bak && commit
-  want 0 "a second approval" "$NEN" begin spec.md --slice S1
+  want 0 "a second approval" "$NEN" begin spec.md --slice S1 --review-calls 0
   want 0 "the newest approval counts" "$NEN" ready
   says "a second approval is never silent" "2 approvals"
   says "and shows what was dropped" "false"
   repo label 'false'; sed -i.bak 's/^## Slices/S2:\n\n```sh\ntrue\n```\n\n## Slices/' spec.md && rm spec.md.bak && commit
-  "$NEN" begin spec.md --slice S2 >/dev/null; want 0 "another slice approved over a red one" "$NEN" ready
+  "$NEN" begin spec.md --slice S2 --review-calls 0 >/dev/null; want 0 "another slice approved over a red one" "$NEN" ready
   says "is not silent" "spec.md#S1: false"
-  repo copy 'false'; sed 's/^false$/true/' spec.md > spec2.md; commit; "$NEN" begin spec2.md --slice S1 >/dev/null
+  repo copy 'false'; sed 's/^false$/true/' spec.md > spec2.md; commit; "$NEN" begin spec2.md --slice S1 --review-calls 0 >/dev/null
   want 0 "a copy of the spec approved over a red one" "$NEN" ready; says "is not silent" "spec.md#S1: false"
-  repo rename 'false'; git checkout -q -b work-2; sed -i.bak 's/^false$/true/' spec.md && rm spec.md.bak; commit; "$NEN" begin spec.md --slice S1 >/dev/null
+  repo rename 'false'; git checkout -q -b work-2; sed -i.bak 's/^false$/true/' spec.md && rm spec.md.bak; commit; "$NEN" begin spec.md --slice S1 --review-calls 0 >/dev/null
   want 0 "the same on a new branch" "$NEN" ready; says "is not silent" "spec.md#S1: false"
 
   mkdir "$SCRATCH/grammar" && cd "$SCRATCH/grammar" && git init -q -b main . && git config user.name t && git config user.email t@example.invalid
-  try() { printf '%s\n' "$2" > "$1.md"; git add -A; git commit -q -m "$1"; want 2 "begin refuses: $1" "$NEN" begin "$1.md" --slice S1; }
+  base_toml > nen.toml
+  try() { printf '%s\n' "$2" > "$1.md"; git add -A; git commit -q -m "$1"; want 2 "begin refuses: $1" "$NEN" begin "$1.md" --slice S1 --review-calls 0; }
   try no-section '# x'
   try no-label $'## Done is\n\n```sh\ntrue\n```'
   try prose $'## Done is\n\nS1: it works better'
@@ -126,11 +128,11 @@ the_finish_line() {
   try hidden-by-escape $'## Done is\n\nS1:\n\n```sh\ntrue \e[8m\n```'
   try continued $'## Done is\n\nS1:\n\n```sh\ntrue \\\n  false\n```'
   printf '## Done is\n\n```sh\ntrue\n```\n' > one.md; git add -A; git commit -q -m one
-  want 0 "a spec with one block needs no slice" "$NEN" begin one.md
+  want 0 "a spec with one block needs no slice" "$NEN" begin one.md --review-calls 0
 
   printf '## Done is\n\n```sh\n# first\ntrue\n```\n' > notitle.md; git add -A; git commit -q -m notitle
-  want 0 "a comment in the block is not taken for the title" "$NEN" begin notitle.md
-  want 2 "a slice label that is not there" "$NEN" begin one.md --slice S9
+  want 0 "a comment in the block is not taken for the title" "$NEN" begin notitle.md --review-calls 0
+  want 2 "a slice label that is not there" "$NEN" begin one.md --slice S9 --review-calls 0
 }
 
 the_base() {
@@ -161,16 +163,16 @@ the_fresh_checkout() {
   want 2 "a submodule missing from the fresh checkout is not red" "$NEN" ready; says "it names the submodule" "dep"
   repo untracked 'true'; touch stray.txt
   want 0 "ready with a stray file" "$NEN" ready; says "ready names what it did not test" "stray.txt"
-  repo prepare 'test -f built'; printf 'built\n' > .gitignore; printf 'prepare = "touch built"\n' > nen.toml; commit
+  repo prepare 'test -f built'; printf 'built\n' > .gitignore; with_toml 'prepare = "touch built"'; commit
   want 2 "a prepare that nobody approved" "$NEN" ready; says "it is shown" "touch built"
-  "$NEN" begin spec.md --slice S1 >/dev/null; want 0 "prepare runs first" "$NEN" ready
-  printf 'prepare = "false"\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
+  "$NEN" begin spec.md --slice S1 --review-calls 0 >/dev/null; want 0 "prepare runs first" "$NEN" ready
+  with_toml 'prepare = "false"'; commit; "$NEN" begin spec.md --slice S1 --review-calls 0 >/dev/null
   want 2 "a failed prepare is not red" "$NEN" ready; says "a failed prepare" "prepare"
-  printf 'prepair = "true"\n' > nen.toml; commit
+  with_toml 'prepair = "true"'; commit
   want 2 "a misspelt setting" "$NEN" ready; says "a misspelt setting" "prepair"
-  printf 'limit = "soon"\n' > nen.toml; commit
+  with_toml 'limit = "soon"'; commit
   want 2 "a limit that is no duration" "$NEN" ready
-  repo mine 'true'; printf 'prepare = "false"\n' > nen.toml
+  repo mine 'true'; with_toml 'prepare = "false"'
   want 0 "settings that are not committed do not reach ready" "$NEN" ready
 
   repo hooked 'test ! -e made-by-hook'; printf '#!/bin/sh\ntouch made-by-hook\nexit 1\n' > .git/hooks/post-checkout; chmod +x .git/hooks/post-checkout
@@ -193,7 +195,7 @@ the_fresh_checkout() {
   repo private-place 'ls -ld .. | grep "^drwx------"'; want 0 "nobody else can look into the checkout" "$NEN" ready
   repo uneven 'true'; printf 'a\r\n' > crlf.txt; commit; printf '* text\n' > .gitattributes; git add .gitattributes; git commit -q -m attributes
   want 2 "a checkout that is not what was committed" "$NEN" ready; says "it says so" "not what was committed"
-  repo twobranches 'true'; git checkout -q -b work-2; printf 'prepare = "true"\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
+  repo twobranches 'true'; git checkout -q -b work-2; with_toml 'prepare = "true"'; commit; "$NEN" begin spec.md --slice S1 --review-calls 0 >/dev/null
   want 0 "green on one branch" "$NEN" ready; git branch -f work; git checkout -q work
   want 2 "is not green on another that approved another prepare" "$NEN" ready; says "it says why" "prepare changed"
   repo names 'true'; touch "$(printf 'odd\377name')"
@@ -261,7 +263,7 @@ stopping() {
   if pgrep -f "^sleep 32.$$\$" >/dev/null; then fail "a killed ready left its command running"; pkill -f "^sleep 32.$$\$"; else pass; fi
   local both; both=$PWD; repo vanished 'rm -rf "$(dirname "$PWD")"; touch "$SCRATCH_LOG.started"; sleep '"32.$$"; start; kill -TERM $pid; wait $pid
   holds "a stopped run whose folder is gone leaves git nothing either" test "$(checkouts)" -eq 1; cd "$both"
-  printf 'limit = "1s"\n' > nen.toml; commit
+  with_toml 'limit = "1s"'; commit
   mkdir "$TMPDIR/nen-ready-9"; touch "$TMPDIR/nen-ready-9/lock"; want 2 "ready after one that was killed outright" "$NEN" ready
   holds "the next run clears a killed one's checkout" test "$(checkouts)" -eq 1
   holds "and its files" test -z "$(ls -A "$TMPDIR")"
@@ -307,8 +309,8 @@ gaps() {
   repo recorder 'test -z "${AGS_RECORD:-}"' 'test "$AGS_LLM" = kept'
   want 0 "commands get the other variables" env AGS_RECORD=/nowhere/x AGS_LLM=kept "$NEN" ready
 
-  repo long 'true'; printf 'limit = "1h"\n' > nen.toml; commit; want 0 "an hour is a limit" "$NEN" ready
-  printf 'limit = "2h"\n' > nen.toml; commit; want 2 "a longer one is refused" "$NEN" ready; says "it names the longest" "1h"
+  repo long 'true'; with_toml 'limit = "1h"'; commit; want 0 "an hour is a limit" "$NEN" ready
+  with_toml 'limit = "2h"'; commit; want 2 "a longer one is refused" "$NEN" ready; says "it names the longest" "1h"
 
   # 1,500 files under 3,000 bytes of folders: every listing of them is longer than the runtime captures.
   repo big 'test "$(git ls-files | wc -l)" -ge 1500'

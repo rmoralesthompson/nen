@@ -1,22 +1,17 @@
-// nen.toml: `name = "text"` lines, comments and blank lines. Every line this accepts means the same in TOML, and
-// every other line is refused, never guessed at. An unknown name is refused too: a misspelt setting would
-// otherwise be silently ignored.
+// nen.toml: `name = "text"` and `name = ["a", "b"]` lines, comments and blank lines. Every line this accepts means
+// the same in TOML, and every other line is refused, never guessed at. An unknown name is refused too: a misspelt
+// setting would otherwise be silently ignored.
 import bytes;
 import fs;
 import list;
 import strings;
 
-struct RouteRule {
-  step: string;
-  models: []string;
-}
-
 struct Settings {
   prepare: string;
   limit: int;
   specs: []string;
-  reviewers: []string;
-  routing: []RouteRule;
+  implement: []string;
+  review: []string;
   reviewLimit: int;
   reviewTokens: int;
   soft: int;
@@ -27,73 +22,94 @@ fn routeSteps() -> []string {
   return ["implement", "review"];
 }
 
-fn parseRouting(text: string) -> Result<[]RouteRule> {
-  if strings.trim(text) == "" {
-    return ok([]);
-  }
-  let rules = list.new<RouteRule>();
-  let seen = list.new<string>();
-  for entry in strings.fields(text) {
-    const at = strings.indexOf(entry, "=");
-    try refuse(at < 1, "nen.toml: routing entry must be step=model:effort,...: " + entry);
-    const step = strings.substring(entry, 0, at);
-    const rhs = strings.substring(entry, at + 1, len(entry));
-    try refuse(!list.contains(routeSteps(), step), "nen.toml: routing has unknown step " + step + ": expected " + list.join(routeSteps(), " or "));
-    try refuse(
-      list.contains(list.items(seen), step),
-      "nen.toml: routing sets " + step + " twice"
-    );
-    list.push(seen, step);
-    const models = strings.split(rhs, ",");
-    try refuse(len(models) == 0 || list.contains(models, ""), "nen.toml: routing for " + step + " has an empty model");
-    try reviewers(models);
-    list.push(rules, RouteRule(step: step, models: models));
-  }
-  return ok(list.items(rules));
-}
-
 fn load(folder: string) -> Result<Settings> @effects(fs) {
   const path = folder + "/nen.toml";
-  if !try fs.exists(path) {
-    return settings("");
-  }
+  try refuse(!try fs.exists(path), "nen.toml is missing: add implement and review model arrays");
   return settings(try fs.read(path));
 }
 
 fn settings(text: string) -> Result<Settings> {
+  return settingsOf(text, true);
+}
+
+// Used only when reading an already-committed historical approval so older approvals stay readable.
+fn approvalSettings(text: string) -> Result<Settings> {
+  return settingsOf(text, false);
+}
+
+fn defaultCaps() -> Settings {
+  return Settings(
+    prepare: "",
+    limit: 600,
+    specs: ["latent"],
+    implement: [],
+    review: [],
+    reviewLimit: 1200,
+    reviewTokens: 200000,
+    soft: 250000,
+    hard: 325000
+  );
+}
+
+fn settingsOf(text: string, strict: bool) -> Result<Settings> {
   try visible(text, "nen.toml");
   let prepare = "";
   let limit = "10m";
   let specs = "latent";
-  let readers = "";
-  let routingText = "";
+  let implementModels: []string = [];
+  let reviewModels: []string = [];
+  let hasImplement = false;
+  let hasReview = false;
   let reviewLimit = "20m";
   let reviewTokens = "200000";
   let soft = "250000";
   let hard = "325000";
   let seen = list.new<string>();
+  const strKeys = ["prepare", "limit", "specs", "review_limit", "review_tokens", "context_soft", "context_hard"];
+  const arrKeys = ["implement", "review"];
+  const legacyKeys = ["reviewers", "routing"];
   for line in strings.lines(text) {
     const row = strings.trim(line);
     if row != "" && !strings.hasPrefix(row, "#") {
       const at = strings.indexOf(row, "=");
       const name = strings.trim(strings.substring(row, 0, at));
       try refuse(at < 1, "nen.toml cannot be read: " + row);
-      try refuse(!list.contains(["prepare", "limit", "specs", "reviewers", "routing", "review_limit", "review_tokens", "context_soft", "context_hard"], name), "nen.toml has a setting nen does not know: " + name);
+      const isStr = list.contains(strKeys, name);
+      const isArr = list.contains(arrKeys, name);
+      const isLegacy = !strict && list.contains(legacyKeys, name);
+      try refuse(!isStr && !isArr && !isLegacy, "nen.toml has a setting nen does not know: " + name);
       const twice = list.contains(list.items(seen), name);
       try refuse(twice, "nen.toml sets " + name + " twice");
       list.push(seen, name);
-      const value = quoted(strings.trim(strings.substring(row, at + 1, len(row))));
-      try refuse(!value.ok, "nen.toml: " + name + " " + str(value.error));
-      prepare = if_(name == "prepare", value.value, prepare);
-      limit = if_(name == "limit", value.value, limit);
-      specs = if_(name == "specs", value.value, specs);
-      readers = if_(name == "reviewers", value.value, readers);
-      routingText = if_(name == "routing", value.value, routingText);
-      reviewLimit = if_(name == "review_limit", value.value, reviewLimit);
-      reviewTokens = if_(name == "review_tokens", value.value, reviewTokens);
-      soft = if_(name == "context_soft", value.value, soft);
-      hard = if_(name == "context_hard", value.value, hard);
+      const rhs = strings.trim(strings.substring(row, at + 1, len(row)));
+      if isArr {
+        const arr = quotedArray(rhs);
+        try refuse(!arr.ok, "nen.toml: " + name + " " + str(arr.error));
+        if name == "implement" {
+          implementModels = arr.value;
+          hasImplement = true;
+        } else {
+          reviewModels = arr.value;
+          hasReview = true;
+        }
+      } else {
+        const value = quoted(rhs);
+        try refuse(!value.ok, "nen.toml: " + name + " " + str(value.error));
+        prepare = if_(name == "prepare", value.value, prepare);
+        limit = if_(name == "limit", value.value, limit);
+        specs = if_(name == "specs", value.value, specs);
+        reviewLimit = if_(name == "review_limit", value.value, reviewLimit);
+        reviewTokens = if_(name == "review_tokens", value.value, reviewTokens);
+        soft = if_(name == "context_soft", value.value, soft);
+        hard = if_(name == "context_hard", value.value, hard);
+      }
     }
+  }
+  if strict {
+    try refuse(!hasImplement || len(implementModels) == 0, "nen.toml: implement is required and must be a non-empty string array");
+    try refuse(!hasReview || len(reviewModels) == 0, "nen.toml: review is required and must be a non-empty string array");
+    try reviewers(implementModels);
+    try reviewers(reviewModels);
   }
   const folders = strings.fields(specs);
   const parts = strings.split(list.join(folders, "/"), "/");
@@ -101,7 +117,7 @@ fn settings(text: string) -> Result<Settings> {
   try refuse(len(odd) > 0, "nen.toml: specs is one or more folders of this repository, with spaces between them");
   const caps_ = [try whole("context_soft", soft), try whole("context_hard", hard)];
   try refuse(caps_[0] < 1 || caps_[0] > caps_[1], "nen.toml: context_soft is more than nothing, and at most context_hard");
-  return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, reviewers: strings.fields(readers), routing: try parseRouting(routingText), reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: try whole("review_tokens", reviewTokens), soft: caps_[0], hard: caps_[1]));
+  return ok(Settings(prepare: prepare, limit: try seconds("limit", limit), specs: folders, implement: implementModels, review: reviewModels, reviewLimit: try seconds("review_limit", reviewLimit), reviewTokens: try whole("review_tokens", reviewTokens), soft: caps_[0], hard: caps_[1]));
 }
 
 fn whole(name: string, text: string) -> Result<int> {
@@ -110,33 +126,89 @@ fn whole(name: string, text: string) -> Result<int> {
   return n;
 }
 
-// One TOML string on one line, "basic" or 'literal', and nothing after it but a comment.
-fn quoted(s: string) -> Result<string> {
+// One TOML string starting at `start`, "basic" or 'literal', returning (value, nextIndex).
+fn quotedAt(s: string, start: int) -> Result<(string, int)> {
   const b = bytes.fromString(s);
   const n = len(s);
-  try refuse(n < 2 || b[0] != 34 && b[0] != 39, "is one value in quotes");
+  try refuse(start >= n || b[start] != 34 && b[start] != 39, "is one value in quotes");
   let out = "";
-  let end = 0;
+  let end = 0 - 1;
   let escaped = false;
-  for i in list.range(1, n) {
-    if end == 0 {
+  for i in list.range(start + 1, n) {
+    if end < 0 {
       const c = strings.substring(s, i, i + 1);
       if escaped {
         try refuse(c != "\"" && c != "\\", "uses \\" + c + ", which nen does not read: try '...'");
         out = out + c;
         escaped = false;
-      } else if b[i] == b[0] {
+      } else if b[i] == b[start] {
         end = i;
-      } else if c == "\\" && b[0] == 34 {
+      } else if c == "\\" && b[start] == 34 {
         escaped = true;
       } else {
         out = out + c;
       }
     }
   }
-  const rest = strings.trim(strings.substring(s, end + 1, n));
-  try refuse(end == 0 || rest != "" && !strings.hasPrefix(rest, "#"), "is one value in quotes");
+  try refuse(end < 0, "is one value in quotes");
+  return ok((out, end + 1));
+}
+
+// One TOML string on one line, "basic" or 'literal', and nothing after it but a comment.
+fn quoted(s: string) -> Result<string> {
+  const [out, next] = try quotedAt(s, 0);
+  const rest = strings.trim(strings.substring(s, next, len(s)));
+  try refuse(rest != "" && !strings.hasPrefix(rest, "#"), "is one value in quotes");
   return ok(out);
+}
+
+// One single-line TOML string array, ["a", "b"], and nothing after it but a comment.
+fn quotedArray(s: string) -> Result<[]string> {
+  const b = bytes.fromString(s);
+  const n = len(s);
+  try refuse(n < 2 || b[0] != 91, "must be a TOML string array like [\"provider/model:effort\"]");
+  let items = list.new<string>();
+  let pos = 1;
+  let done = false;
+  let wantComma = false;
+  for _ in list.range(0, n) {
+    if !done {
+      for _ in list.range(pos, n) {
+        if pos < n && (b[pos] == 32 || b[pos] == 9) {
+          pos = pos + 1;
+        }
+      }
+      try refuse(pos >= n, "has an unclosed string array");
+      if b[pos] == 93 {
+        done = true;
+        pos = pos + 1;
+      } else {
+        if wantComma {
+          try refuse(b[pos] != 44, "must separate array items with commas");
+          pos = pos + 1;
+          for _ in list.range(pos, n) {
+            if pos < n && (b[pos] == 32 || b[pos] == 9) {
+              pos = pos + 1;
+            }
+          }
+          try refuse(pos >= n, "has an unclosed string array");
+        }
+        if b[pos] == 93 {
+          done = true;
+          pos = pos + 1;
+        } else {
+          const [val, next] = try quotedAt(s, pos);
+          list.push(items, val);
+          pos = next;
+          wantComma = true;
+        }
+      }
+    }
+  }
+  try refuse(!done, "has an unclosed string array");
+  const rest = strings.trim(strings.substring(s, pos, n));
+  try refuse(rest != "" && !strings.hasPrefix(rest, "#"), "has unexpected text after string array");
+  return ok(list.items(items));
 }
 
 fn seconds(name: string, limit: string) -> Result<int> {

@@ -7,6 +7,7 @@ plain() {
   local dir=$SCRATCH/$1 file; shift
   git init -q -b main "$dir" && cd "$dir" || exit 1
   git config user.name t && git config user.email t@example.invalid
+  base_toml > nen.toml
   for file in "$@"; do mkdir -p "$(dirname "$file")" && echo x > "$file"; done
   git add -A && git commit -q --allow-empty -m start
 }
@@ -31,9 +32,9 @@ the_next_number() {
 
 what_it_writes() {
   plain draft; gives "a spec" latent/0001-kite.md Kite; git checkout -q -b work; commit
-  want 2 "a draft cannot be approved as it is" "$NEN" begin latent/0001-kite.md --slice S1; says "because it has no command" "no command"
+  want 2 "a draft cannot be approved as it is" "$NEN" begin latent/0001-kite.md --slice S1 --review-calls 0; says "because it has no command" "no command"
   sed -i.bak 's/^# one command.*/true/' latent/0001-kite.md && rm latent/0001-kite.md.bak && commit
-  want 0 "with a command it can" "$NEN" begin latent/0001-kite.md --slice S1
+  want 0 "with a command it can" "$NEN" begin latent/0001-kite.md --slice S1 --review-calls 0
 }
 
 other_places() {
@@ -58,17 +59,17 @@ other_places() {
 
 the_folders() {
   plain two latent/0002-a.md docs/done/0005-b.md; gives "only latent counts by itself" latent/0003-c.md c
-  printf 'specs = "plans/open docs/done"\n' > nen.toml; gives "with others named, all of them count" plans/open/0006-d.md d
+  with_toml 'specs = "plans/open docs/done"'; gives "with others named, all of them count" plans/open/0006-d.md d
   git add -A; git commit -q -m more; git rm -q -r --cached docs; rm -r docs; git commit -q -m less; gives "and the new one goes to the first" plans/open/0007-e.md e
   git checkout -q -b old HEAD~1; git checkout -q main; mv plans/open/0006-d.md plans/open/x.md; gives "folders are read on branches too" plans/open/0008-f.md f
   local bad; for bad in '' ' ' '/etc' '../up' 'a/../../b' 'a//b' './a' 'a/' '-r'; do
-    printf 'specs = "%s"\n' "$bad" > nen.toml; want 2 "a folder that is none: '$bad'" "$NEN" spec new g
+    with_toml "specs = \"$bad\""; want 2 "a folder that is none: '$bad'" "$NEN" spec new g
   done
   holds "nothing is written outside" test ! -e "$SCRATCH/up" -a ! -e "$SCRATCH/b"
   plain linked; mkdir "$SCRATCH/target"; ln -s "$SCRATCH/target" latent; want 2 "a folder that is a link" "$NEN" spec new Kite
-  printf 'specs = "latent/deep"\n' > nen.toml; want 2 "a folder below a link" "$NEN" spec new Kite
+  with_toml 'specs = "latent/deep"'; want 2 "a folder below a link" "$NEN" spec new Kite
   holds "nothing is written through it" test -z "$(ls -A "$SCRATCH/target")"
-  printf 'specs = "a/b/c"\n' > nen.toml; gives "a folder three deep" a/b/c/0001-kite.md Kite
+  with_toml 'specs = "a/b/c"'; gives "a folder three deep" a/b/c/0001-kite.md Kite
 }
 
 at_once() {

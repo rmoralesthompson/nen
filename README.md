@@ -46,7 +46,7 @@ make lint
 Then, on the branch for that slice:
 
 ```sh
-nen begin latent/0001-nen.md --slice S1 --reviewer fable:medium --draft-pr   # approve it: Nen commits the approval
+nen begin latent/0001-nen.md --slice S1 --reviewer agy/gemini-4-neon:medium --draft-pr   # approve it: Nen commits the approval
 nen check                                 # run it on the work in progress
 nen ready                                 # run it in a fresh checkout of the last commit
 nen review                                # have the approved reviewer read the change, once
@@ -148,23 +148,23 @@ An older kind of handoff, one file with a `## Revision:` history, reads back exa
 
 ### Settings
 
-An optional `nen.toml` at the root:
+A required `nen.toml` at the repository root:
 
 ```toml
-prepare = "make bootstrap"   # run first in the fresh checkout; part of what you approve
-limit = "10m"                # for each command: s, m or h, up to 1h
-reviewers = "fable:medium"   # for `begin` when it names none, with spaces between
-routing = "implement=claude/sonnet:medium,agy/gemini-4-neon:medium review=claude/fable:medium,agy/gemini-4-neon:medium"  # per-step model options (`nen route`)
-review_limit = "20m"         # for each review, as it was when you approved
-review_tokens = "200000"     # more than this is reported; also as you approved it
-specs = "latent"             # folders with numbered specs, with spaces between; new ones go to the first
-context_soft = "250000"      # tokens in a Claude Code conversation before the first notice
-context_hard = "325000"      # and before the second
+implement = ["agy/gemini-4-neon:high", "agy/gemini-4-neon:medium"]   # required: ordered fallback models for implementation
+review = ["agy/gemini-4-neon:medium", "agy/gemini-4-neon:high"]      # required: ordered fallback models for review (`nen begin` picks the first available when --reviewer is omitted)
+prepare = "make bootstrap"   # optional: run first in the fresh checkout; part of what you approve
+limit = "10m"                # optional: for each command: s, m or h, up to 1h
+review_limit = "20m"         # optional: for each review, as it was when you approved
+review_tokens = "200000"     # optional: more than this is reported; also as you approved it
+specs = "latent"             # optional: folders with numbered specs, with spaces between; new ones go to the first
+context_soft = "250000"      # optional: tokens in a Claude Code conversation before the first notice
+context_hard = "325000"      # optional: and before the second
 ```
 
-`nen route [--step implement|review] [--json]` probes which adapter CLIs (`claude`, `agy`) are installed on this machine, resolves `routing` (or each installed adapter's built-in defaults when `routing` is unset), filters options to available providers, and lists any configured models whose provider is missing.
+`nen` ships no built-in model defaults. `nen route [--step implement|review] [--json]` requires a valid `nen.toml`, probes which adapter CLIs (`claude`, `agy`) are installed on this machine, filters `implement` and `review` to available providers in priority order, and lists any configured models whose provider is missing.
 
-Nen reads only this much TOML: one `name = "text"` or `name = 'text'` to a line, and comments. It refuses the rest instead of guessing.
+Nen reads only this much TOML: single-line `name = "text"`, `name = 'text'`, and `name = ["a", "b"]` assignments, and comments. It refuses the rest instead of guessing.
 
 What Nen cannot tell you is whether the finish line was worth approving, or whether its tests test anything. That is for you and a reviewer.
 

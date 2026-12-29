@@ -49,14 +49,21 @@ together() {
   done
 }
 
+base_toml() {
+  printf 'implement = ["agy/gemini-4-neon:high", "claude/sonnet:medium"]\nreview = ["agy/gemini-4-neon:medium", "claude/fable:medium"]\n'
+}
+with_toml() {
+  { base_toml; printf '%b\n' "$@"; } > nen.toml
+}
 # repo <name> <finish-line command...>: a repository on branch `work`, one commit past main, spec approved.
 repo() {
   local dir=$SCRATCH/$1; shift
   git init -q -b main "$dir" && cd "$dir" || exit 1
   git config user.name t && git config user.email t@example.invalid
+  base_toml > nen.toml
   spec "$@"
   git add -A && git commit -q -m start && git checkout -q -b work
-  "$NEN" begin spec.md --slice S1 >/dev/null || { echo "begin failed in $dir" >&2; exit 1; }
+  "$NEN" begin spec.md --slice S1 --review-calls 0 >/dev/null || { echo "begin failed in $dir" >&2; exit 1; }
 }
 # spec <command...>: writes spec.md with that finish line for S1.
 spec() {

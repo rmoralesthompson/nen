@@ -8,7 +8,7 @@ description: Turn an ask into a spec with a finish line that can fail, and get i
 The result is a committed spec whose finish line a machine can check, and one yes from the person that covers the work up to a finished
 draft PR. If the ask needs no PR, say so in a line and just do it.
 
-1. **Read first.** Look at the code, the project's rules and earlier specs, and run `nen route` to see which providers are installed and which model options the repository configures for `implement` and `review`. Ask the person only what those do not answer and what changes the result, all of it at once.
+1. **Read first.** Look at the code, the project's rules and earlier specs, and run `nen route` to see which providers are installed and which ordered model arrays `nen.toml` configures for `implement` and `review` (both are required in `nen.toml`; `nen` has no built-in defaults). Ask the person only what those do not answer and what changes the result, all of it at once.
 2. **Take a number:** `nen spec new "A short title"` prints the file's path. Never number one by hand.
 3. **Write it short:** why, what will be true afterwards, what is left out, the traps you found, and the slices. One slice is one PR. A
    small change is one slice.

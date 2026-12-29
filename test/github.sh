@@ -63,10 +63,12 @@ hub() {
   git init -q -b main "$1" && cd "$1" || exit 1
   git config user.name t && git config user.email t@example.invalid
   git remote add origin https://github.com/o/r.git; git config push.negotiate false; git config "url.file://$HUB/origin.git.pushInsteadOf" https://github.com/o/r.git
+  base_toml > nen.toml
 }
 # slice <name> <finish-line command> [begin's options...]: an approved slice with one change, and an empty GitHub.
 slice() {
   local dir=$SCRATCH/$1 line=$2; shift 2
+  if [ $# -eq 0 ]; then set -- --review-calls 0; fi
   hub "$dir"
   spec "$line"; commit start; git push -q origin main; git checkout -q -b work
   "$NEN" begin spec.md --slice S1 --draft-pr "$@" >/dev/null || { echo "begin failed in $dir" >&2; exit 1; }

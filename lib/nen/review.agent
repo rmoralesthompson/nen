@@ -231,7 +231,7 @@ fn reviewKey(s: Subject, reviewer: string) -> string {
 
 // The newest record of this very change by this reviewer, from this base or an earlier one. `finished` leaves out
 // those that could not verify.
-fn standing(s: Subject, reviewer: string, finished: bool) -> Result<Filed> @effects(env, exec, fs) @assumes(Filed, "d86772c3") @assumes(Repo, "156df4c2") @assumes(Review, "fac5029e") @assumes(Subject, "fb85de83") @assumes(filed, "48020b946c6de22ff196fd493c22be10") @assumes(reviewsIn, "40deef638bc19fb1f196fd493c22be10") @assumes(sameChange, "3396f54723c25c72f196fd493c22be10") {
+fn standing(s: Subject, reviewer: string, finished: bool) -> Result<Filed> @effects(env, exec, fs) @assumes(Filed, "d86772c3") @assumes(Repo, "156df4c2") @assumes(Review, "fac5029e") @assumes(Subject, "85ba16ea") @assumes(filed, "48020b946c6de22ff196fd493c22be10") @assumes(reviewsIn, "40deef638bc19fb1f196fd493c22be10") @assumes(sameChange, "c6223cad23c25c72f196fd493c22be10") {
   let newest = Filed(found: false, review: filed(s.repo, "").review);
   for name in try fs.list(reviewsIn(s.repo)) {
     const old = filed(s.repo, name);
@@ -414,11 +414,12 @@ fn readings(s: Subject, asked: []string) -> []Review @effects(env, exec, fs, tim
 // What a review of this commit is about, before anything is made for it.
 fn subjectOf(r: Repo, now: Approval, commit: string, again: bool) -> Result<Subject> @effects(env, exec, fs) {
   try fs.mkdirAll(reviewsIn(r));
-  return ok(Subject(repo: r, now: now, commit: commit, tree: try git(r.root, ["rev-parse", commit + "^{tree}"]), base: try movedBase(r, now), diff: "", folder: "", logs: "", config: try settings((try show(r, now.commit, "nen.toml")).text), again: again));
+  return ok(Subject(repo: r, now: now, commit: commit, tree: try git(r.root, ["rev-parse", commit + "^{tree}"]), base: try movedBase(r, now), diff: "", folder: "", logs: "", config: try approvalSettings((try show(r, now.commit, "nen.toml")).text), again: again));
 }
 
 fn review(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   const r = try open(job.cwd);
+  try load(r.root);
   const vow = try current(r);
   const now = vow.now;
   const picked = all(job, "--reviewer");

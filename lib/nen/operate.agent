@@ -216,6 +216,7 @@ fn doctor(job: Job) -> Result<int> @effects(env, exec, fs) {
   }
   const here = open(job.cwd);
   const config = if_(here.ok, load(here.value.root), err(str(here.error)));
+  answer = if_(here.ok && !config.ok, 2, answer);
   io.println("here " + if_(config.ok, "ok: " + here.value.root, "no: " + str(config.error)));
   io.println("nen ok: " + try version(job.home));
   return ok(answer);

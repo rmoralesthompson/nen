@@ -196,7 +196,7 @@ fn answered(path: string, from: string) -> Result<Answered> @effects(env, exec) 
 fn caps(e: Event) -> Result<int> @effects(env, exec, fs) {
   const tokens = try held(e);
   const here = open(e.cwd);
-  const config = try if_(here.ok, load(here.value.root), settings(""));
+  const config = try if_(here.ok, load(here.value.root), ok(defaultCaps()));
   const level = if_(tokens >= config.hard, 2, if_(tokens >= config.soft, 1, 0));
   const [path, was] = try session(e.session_id);
   if level == was.level {

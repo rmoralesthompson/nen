@@ -1,0 +1,3 @@
+# What nen needs to know here: https://github.com/rmoralesthompson/nen
+implement = ["agy/gemini-4-neon:high", "agy/gemini-4-neon:medium"]
+review = ["agy/gemini-4-neon:medium", "agy/gemini-4-neon:high"]

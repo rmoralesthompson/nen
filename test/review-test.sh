@@ -52,7 +52,7 @@ change() {
   local dir=$SCRATCH/$1; shift
   git init -q -b main "$dir" && cd "$dir" || exit 1
   git config user.name t && git config user.email t@example.invalid
-  spec true; seq 30 > base.txt; yes same | head -40 > same.txt; printf "${TOML:-}" > nen.toml; commit start; fetched; git checkout -q -b work
+  spec true; seq 30 > base.txt; yes same | head -40 > same.txt; { base_toml; printf "${TOML:-}"; } > nen.toml; commit start; fetched; git checkout -q -b work
   "$NEN" begin spec.md --slice S1 "$@" >/dev/null || { echo "begin failed in $dir" >&2; exit 1; }
   echo the-change > a.txt; commit change
   export STUB=$dir.stub; mkdir "$STUB"; act 'says; ends'
@@ -183,7 +183,7 @@ two_at_once() {
 }
 
 in_time() {
-  TOML='review_limit = "1s"\n' change stubborn --reviewer fable:medium; printf 'review_limit = "20m"\n' > nen.toml; commit
+  TOML='review_limit = "1s"\n' change stubborn --reviewer fable:medium; with_toml 'review_limit = "20m"'; commit
   act 'says; trap "" TERM; sleep 41.$PPID & sleep 41.$PPID; sleep 41.$PPID'
   SECONDS=0; want 2 "a reviewer that ignores the stop signal" "$NEN" review
   holds "ends within its limit and 10 s, after $SECONDS s" test "$SECONDS" -le 11
@@ -214,7 +214,7 @@ what_it_gets() {
   holds "it does not work in the person's folder" test "$(cat "$STUB/cwd")" != "$PWD"
   act 'echo x > new.txt; says; ends'; want 2 "a reviewer that writes" "$NEN" review --again; says "it is named" new.txt
   act 'echo x > secret; says; ends'; want 2 "even where git ignores it" "$NEN" review --again; says "it is named" secret
-  TOML='review_tokens = "69"\n' change tokens --reviewer fable:medium; printf 'review_tokens = "999"\n' > nen.toml; commit
+  TOML='review_tokens = "69"\n' change tokens --reviewer fable:medium; with_toml 'review_tokens = "999"'; commit
   want 0 "more tokens than the limit" "$NEN" review; says "is said" "over the limit of 69"
   echo mine > mine.txt; sleep 1; "$NEN" begin spec.md --slice S1 --reviewer fable:medium >/dev/null
   want 0 "as JSON" "$NEN" review --json; holds "it is one list" grep -q '^\[{.*"tokens":70.*\]$' <<<"$out"; says "it names the other approvals" "2 approvals"; says "and what is not committed" mine.txt
@@ -225,12 +225,12 @@ the_reviewers() {
   want 2 "one that was not approved" "$NEN" review --reviewer opus:max; spent "not approved" 0
   local bad; for bad in Opus:low "[1m]:low" :low claude-opus:low Claude-Opus-5-6:low opusplan:low default:low "best[1m]:low" $'fable\x01:low' fable fable: fable:huge "fable:low x" -x:low "a b:low"; do want 64 "begin refuses the reviewer $bad" "$NEN" begin spec.md --slice S1 --reviewer="$bad"; done
   want 64 "and one named twice" "$NEN" begin spec.md --slice S1 --reviewer opus:low --reviewer opus:low
-  change nobody; want 2 "nobody is approved" "$NEN" review
-  printf 'reviewers = "fable:medium opus:low"\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
-  want 0 "those that nen.toml names" "$NEN" review; spent "nen.toml" 2
-  printf 'reviewers = "sonnet:low"\n' > nen.toml; commit; "$NEN" review >/dev/null 2>&1; holds "the approval counts, not a later nen.toml" test "$(grep -c sonnet "$STUB/calls")" -eq 0
-  printf 'reviewers = "fable"\n' > nen.toml; commit; want 2 "a reviewer in nen.toml that does not read" "$NEN" begin spec.md --slice S1
-  want 0 "is no matter when another is named" "$NEN" begin spec.md --slice S1 --reviewer fable:medium; want 0 "nor for what was approved" "$NEN" check
+  change nobody --review-calls 0; want 2 "nobody is approved" "$NEN" review
+  printf 'implement = ["claude/sonnet:medium"]\nreview = ["claude/fable:medium", "claude/opus:low"]\n' > nen.toml; commit; "$NEN" begin spec.md --slice S1 >/dev/null
+  want 0 "the first available that nen.toml names" "$NEN" review; spent "nen.toml" 1
+  printf 'implement = ["claude/sonnet:medium"]\nreview = ["claude/sonnet:low"]\n' > nen.toml; commit; "$NEN" review >/dev/null 2>&1; holds "the approval counts, not a later nen.toml" test "$(grep -c sonnet "$STUB/calls")" -eq 0
+  printf 'implement = ["claude/sonnet:medium"]\nreview = ["fable"]\n' > nen.toml; commit; want 2 "a reviewer in nen.toml that does not read" "$NEN" begin spec.md --slice S1
+  want 2 "is refused even when another is named" "$NEN" begin spec.md --slice S1 --reviewer fable:medium
 }
 
 the_base() {

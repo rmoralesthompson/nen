@@ -47,9 +47,15 @@ fn answersAreRanked() -> Result<bool> {
   return test.equalInt(nen.codeOf("anything else"), 2);
 }
 
+fn requiredModels() -> string {
+  return "implement = [\"agy/gemini-4-neon:high\", \"agy/gemini-4-neon:medium\"]\nreview = ['agy/gemini-4-neon:medium', 'agy/gemini-4-neon:high',] # note\n";
+}
+
 fn accepts(text: string, prepare: string, limit: int) -> Result<bool> {
-  const s = try nen.settings(text);
+  const s = try nen.settings(requiredModels() + text);
   try test.equalStr(s.prepare, prepare);
+  try test.equalInt(len(s.implement), 2);
+  try test.equalInt(len(s.review), 2);
   return test.equalInt(s.limit, limit);
 }
 
@@ -64,7 +70,7 @@ fn settingsAreRead() -> Result<bool> {
 
 @test
 fn settingsThatDoNotReadAreRefused() -> Result<bool> {
-  for text in ["prepare", "= \"x\"", "prepare =", "prepare = x", "prepare = \"x", "prepare = \"x\" y", "prepare = \"\"\"x\"\"\"", "prepare = 'x\"", "prepare = \"a\\nb\"", "prepare = \"x\\\"", "prepare = \"a\"\nprepare = \"a\"", "prepare = \"a" + nen.octet(13) + "b\"", "[prepare]", "\"prepare\" = \"x\"", "limit = 5", "limit = \"\"", "limit = \"m\"", "limit = \"0m\"", "limit = \"-1m\"", "limit = \"+1m\"", "limit = \"1.5m\"", "limit = \"1 m\"", "limit = \"10\"", "limit = \"3601s\"", "limit = \"61m\"", "limit = \"2h\"", "limit = \"99999999999999999999h\"", "specs = \"\"", "specs = \" \"", "specs = \"/etc\"", "specs = \"a/\"", "specs = \"a//b\"", "specs = \"./a\"", "specs = \"a/..\"", "specs = \"a -r\"", "review_limit = \"2h\"", "review_tokens = \"\"", "review_tokens = \"-1\"", "review_tokens = \"1k\"", "context_soft = \"0\"", "context_soft = \"\"", "context_soft = \"325001\"", "context_hard = \"249999\"", "context_hard = \"400k\""] {
+  for text in ["", "implement = [\"agy/gemini-4-neon:high\"]", "review = [\"agy/gemini-4-neon:medium\"]", "implement = []\nreview = [\"agy/gemini-4-neon:medium\"]", "implement = [\"agy/gemini-4-neon:high\"]\nreview = []", "implement = \"agy/gemini-4-neon:high\"\nreview = [\"agy/gemini-4-neon:medium\"]", "implement = [\"agy/gemini-4-neon:high\"]\nreview = \"agy/gemini-4-neon:medium\"", "implement = [\"agy/gemini-4-neon:high\" \"agy/gemini-4-neon:medium\"]\nreview = [\"agy/gemini-4-neon:medium\"]", "implement = [\"agy/gemini-4-neon:high\"\nreview = [\"agy/gemini-4-neon:medium\"]", "implement = [\"agy/gemini-4-neon:high\"] extra\nreview = [\"agy/gemini-4-neon:medium\"]", "implement = [\"agy/gemini-4-neon:high\", \"agy/gemini-4-neon:high\"]\nreview = [\"agy/gemini-4-neon:medium\"]", "implement = [\"other/foo:medium\"]\nreview = [\"agy/gemini-4-neon:medium\"]", "implement = [\"agy/gemini-4-neon:high\"]\nreview = [\"agy/gemini-4-neon:ultra\"]", requiredModels() + "reviewers = \"fable:medium\"", requiredModels() + "routing = \"review=agy/gemini-4-neon:medium\"", requiredModels() + "prepare", requiredModels() + "= \"x\"", requiredModels() + "prepare =", requiredModels() + "prepare = x", requiredModels() + "prepare = \"x", requiredModels() + "prepare = \"x\" y", requiredModels() + "prepare = \"\"\"x\"\"\"", requiredModels() + "prepare = 'x\"", requiredModels() + "prepare = \"a\\nb\"", requiredModels() + "prepare = \"x\\\"", requiredModels() + "prepare = \"a\"\nprepare = \"a\"", requiredModels() + "prepare = \"a" + nen.octet(13) + "b\"", requiredModels() + "[prepare]", requiredModels() + "\"prepare\" = \"x\"", requiredModels() + "limit = 5", requiredModels() + "limit = \"\"", requiredModels() + "limit = \"m\"", requiredModels() + "limit = \"0m\"", requiredModels() + "limit = \"-1m\"", requiredModels() + "limit = \"+1m\"", requiredModels() + "limit = \"1.5m\"", requiredModels() + "limit = \"1 m\"", requiredModels() + "limit = \"10\"", requiredModels() + "limit = \"3601s\"", requiredModels() + "limit = \"61m\"", requiredModels() + "limit = \"2h\"", requiredModels() + "limit = \"99999999999999999999h\"", requiredModels() + "specs = \"\"", requiredModels() + "specs = \" \"", requiredModels() + "specs = \"/etc\"", requiredModels() + "specs = \"a/\"", requiredModels() + "specs = \"a//b\"", requiredModels() + "specs = \"./a\"", requiredModels() + "specs = \"a/..\"", requiredModels() + "specs = \"a -r\"", requiredModels() + "review_limit = \"2h\"", requiredModels() + "review_tokens = \"\"", requiredModels() + "review_tokens = \"-1\"", requiredModels() + "review_tokens = \"1k\"", requiredModels() + "context_soft = \"0\"", requiredModels() + "context_soft = \"\"", requiredModels() + "context_soft = \"325001\"", requiredModels() + "context_hard = \"249999\"", requiredModels() + "context_hard = \"400k\""] {
     try test.isTrue(!nen.settings(text).ok, text);
   }
   return ok(true);

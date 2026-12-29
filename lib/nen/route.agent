@@ -22,32 +22,7 @@ struct RouteReport {
   steps: []StepRoute;
 }
 
-fn routeFor(rules: []RouteRule, step: string, installed: []string) -> Result<StepRoute> {
-  const matched = list.filter(rules, (r: RouteRule) => r.step == step);
-  let options = list.new<string>();
-  let unavailable = list.new<string>();
-  if len(matched) > 0 {
-    for m in matched[0].models {
-      const picked = try resolveAdapter(m);
-      if list.contains(installed, picked.adapter.name) {
-        list.push(options, m);
-      } else {
-        list.push(unavailable, m);
-      }
-    }
-    return ok(StepRoute(step: step, source: "nen.toml", options: list.items(options), unavailable: list.items(unavailable)));
-  }
-  for a in adapters() {
-    if list.contains(installed, a.name) {
-      for m in a.models {
-        list.push(options, m);
-      }
-    }
-  }
-  return ok(StepRoute(step: step, source: "default", options: list.items(options), unavailable: []));
-}
-
-fn route(job: Job) -> Result<int> @effects(env, exec, fs) {
+fn probeProviders() -> ([]ProviderStatus, []string) @effects(env, exec) {
   let statuses = list.new<ProviderStatus>();
   let installed = list.new<string>();
   for a in adapters() {
@@ -60,20 +35,35 @@ fn route(job: Job) -> Result<int> @effects(env, exec, fs) {
       list.push(installed, a.name);
     }
   }
-  let rules: []RouteRule = [];
-  const here = open(job.cwd);
-  if here.ok {
-    const config = try load(here.value.root);
-    rules = config.routing;
+  return (list.items(statuses), list.items(installed));
+}
+
+fn routeFor(config: Settings, step: string, installed: []string) -> Result<StepRoute> {
+  const models = if_(step == "implement", config.implement, config.review);
+  let options = list.new<string>();
+  let unavailable = list.new<string>();
+  for m in models {
+    const picked = try resolveAdapter(m);
+    if list.contains(installed, picked.adapter.name) {
+      list.push(options, m);
+    } else {
+      list.push(unavailable, m);
+    }
   }
+  return ok(StepRoute(step: step, source: "nen.toml", options: list.items(options), unavailable: list.items(unavailable)));
+}
+
+fn route(job: Job) -> Result<int> @effects(env, exec, fs) {
+  const here = try open(job.cwd);
+  const config = try load(here.root);
+  const [statuses, avail] = probeProviders();
   const wantStep = option_(job, "--step");
   const steps = if_(wantStep == "", routeSteps(), [wantStep]);
-  const avail = list.items(installed);
   let rows = list.new<StepRoute>();
   for step in steps {
-    list.push(rows, try routeFor(rules, step, avail));
+    list.push(rows, try routeFor(config, step, avail));
   }
-  const report = RouteReport(providers: list.items(statuses), steps: list.items(rows));
+  const report = RouteReport(providers: statuses, steps: list.items(rows));
   if has(job, "--json") {
     io.println(json.encode(report));
     return ok(0);

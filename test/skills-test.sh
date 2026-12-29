@@ -59,7 +59,7 @@ shop, plugin, hooks = load(".claude-plugin/marketplace.json"), load(".claude-plu
 assert [p["name"] for p in shop["plugins"]] == [plugin["name"]] == ["nen"] and shop["plugins"][0]["source"] == "./"
 assert set(hooks) == {"UserPromptSubmit", "PostToolUse", "Stop"}
 P
-  git init -q "$SCRATCH/x" && cd "$SCRATCH/x" || exit 1; log=$SCRATCH/none
+  git init -q "$SCRATCH/x" && cd "$SCRATCH/x" || exit 1; base_toml > nen.toml; log=$SCRATCH/none
   # As Claude Code runs them. An exit of 2 would throw the prompt away, or keep the turn from ending.
   run_hook() { out=$(event "$@" | CLAUDE_PLUGIN_ROOT=$ROOT sh -c "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"][sys.argv[2]][0]["hooks"][0]["command"])' "$ROOT/hooks/hooks.json" "$1")" 2>&1); }
   run_hook UserPromptSubmit one "$log"; holds "a prompt goes through" test $? -eq 0; quiet "with nothing to say"
@@ -78,7 +78,7 @@ P
 }
 
 context_caps() {
-  git init -q "$SCRATCH/x" && cd "$SCRATCH/x" || exit 1; log=$SCRATCH/log
+  git init -q "$SCRATCH/x" && cd "$SCRATCH/x" || exit 1; base_toml > nen.toml; log=$SCRATCH/log
   tell UserPromptSubmit s "$log"; holds "before the first answer there is nothing to count" test $? -eq 0; quiet "and nothing to say"
   tell PostToolUse s "$log"; holds "after a tool there has to be a transcript" test $? -eq 2
   echo '{"type":"user","message":{"content":"say \"assistant\""}}' > "$log"; spoke 249999; tell PostToolUse s "$log"; holds "under the soft cap" test $? -eq 0; quiet "nothing is said"
@@ -93,8 +93,8 @@ context_caps() {
   spoke 325000; tell PostToolUse s "$log"; quiet "and the same cap is not told twice"
   spoke 20000; tell PostToolUse s "$log"; quiet "a conversation that was made shorter"
   spoke 260000; tell PostToolUse s "$log"; says "hears of the soft cap again" 250000
-  printf 'context_soft = "10"\ncontext_hard = "300000"\n' > nen.toml; tell PostToolUse mine "$log"; says "the caps are those of nen.toml" "soft cap of 10"
-  echo 'context_soft = "325001"' > nen.toml; tell PostToolUse mine "$log"; holds "a soft cap above the hard one does not read" test $? -eq 2
+  with_toml 'context_soft = "10"' 'context_hard = "300000"'; tell PostToolUse mine "$log"; says "the caps are those of nen.toml" "soft cap of 10"
+  with_toml 'context_soft = "325001"'; tell PostToolUse mine "$log"; holds "a soft cap above the hard one does not read" test $? -eq 2
   rm nen.toml; mkdir "$SCRATCH/plain"; cd "$SCRATCH/plain" || exit 1; tell PostToolUse plain "$log"; says "outside a repository the defaults hold" 250000
   echo '{"type":"assistant","message":{"model":"claude-opus-5-6","tokens":7}}' > "$log"; tell UserPromptSubmit s "$log"; holds "a transcript of another form" test $? -eq 2; says "is not taken for a short one" "not watched"
   : > "$log"; spoke 15 '{"message":{"model":"<synthetic>","usage":{"input_tokens":0}}}'; tell UserPromptSubmit s "$log"; holds "one without any answer of a model yet" test $? -eq 0; quiet "is no doubt"

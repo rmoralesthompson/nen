@@ -135,8 +135,16 @@ fn approve(r: Repo, cwd: string, wish: Wish) -> Result<Approval> @effects(env, e
   const committed = try show(r, "HEAD", name);
   try refuse(!committed.there || len(try dirty(r, name)) > 0, "commit " + name + " first: what is approved has to be in git");
   const commands = try finishLine(committed.text, wish.slice);
-  const config = try settings((try show(r, "HEAD", "nen.toml")).text);
-  const readers = if_(len(wish.reviewers) == 0, config.reviewers, wish.reviewers);
+  const toml = try show(r, "HEAD", "nen.toml");
+  try refuse(!toml.there, "nen.toml is missing in HEAD: commit nen.toml with implement and review model arrays");
+  const config = try settings(toml.text);
+  let readers = wish.reviewers;
+  if len(readers) == 0 && wish.calls != 0 {
+    const [_, installed] = probeProviders();
+    const picked = try routeFor(config, "review", installed);
+    try refuse(len(picked.options) == 0, "no review model in nen.toml has an available provider: " + list.join(picked.unavailable, ", "));
+    readers = [picked.options[0]];
+  }
   try reviewers(readers);
   const calls = if_(wish.calls < 0, len(readers), wish.calls);
   const start = try startOf(r, wish.base);
@@ -219,7 +227,7 @@ fn current(r: Repo) -> Result<Vow> @effects(env, exec) @assumes(Approval, "04ac5
   return ok(Vow(now: mine[0], others: list.items(others)));
 }
 
-fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @effects(env, exec) @assumes(Approval, "04ac5edb") @assumes(File, "5202f844") @assumes(Repo, "156df4c2") @assumes(Settings, "ea9b3748") @assumes(finishLine, "26080ac523c25c72f196fd493c22be10") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") @assumes(packed, "58eb91cb8bc19fb1f196fd49ece8c0c2") @assumes(refuse, "a0f0829f8bc19fb1f196fd493c22be10") @assumes(settings, "dc8a891f8bc19fb1f196fd493c22be10") @assumes(show, "e2d5a14923c25c72f196fd493c22be10") @assumes(trailer, "e460dc548bc19fb1f196fd493c22be10") @assumes(trailers, "320f228c8bc19fb1f196fd493c22be10") {
+fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @effects(env, exec) @assumes(Approval, "04ac5edb") @assumes(File, "5202f844") @assumes(Repo, "156df4c2") @assumes(Settings, "e63a83c3") @assumes(approvalSettings, "82c174d18bc19fb1f196fd493c22be10") @assumes(finishLine, "26080ac523c25c72f196fd493c22be10") @assumes(if_, "585658d78bc19fb1f196fd4992b81167") @assumes(packed, "58eb91cb8bc19fb1f196fd49ece8c0c2") @assumes(refuse, "a0f0829f8bc19fb1f196fd493c22be10") @assumes(show, "e2d5a14923c25c72f196fd493c22be10") @assumes(trailer, "e460dc548bc19fb1f196fd493c22be10") @assumes(trailers, "320f228c8bc19fb1f196fd493c22be10") {
   const about = trailer(message, "Nen-Slice");
   const cut = if_(strings.contains(about, "#"), strings.indexOf(about, "#"), len(about));
   const spec = strings.substring(about, 0, cut);
@@ -227,7 +235,7 @@ fn approvalIn(r: Repo, commit: string, message: string) -> Result<Approval> @eff
   const text = (try show(r, commit, spec)).text;
   const commands = try finishLine(text, slice);
   try refuse(packed(commands) != trailer(message, "Nen-Finish"), "the approval " + strings.substring(commit, 0, 12) + " does not match the finish line in its own commit");
-  const config = try settings((try show(r, commit, "nen.toml")).text);
+  const config = try approvalSettings((try show(r, commit, "nen.toml")).text);
   const calls = strings.parseInt(trailer(message, "Nen-Review-Calls"));
   // The approval by what it is for and the time that `begin` wrote in the spec. Neither a rebase nor other words in its
   // message change those, so they bring no new calls. Two of one second read the same, and count as two.

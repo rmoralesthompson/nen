@@ -57,6 +57,24 @@ other_places() {
   refuses "a branch that cannot be read is not an empty one"
 }
 
+# A clone with --depth or --single-branch is set up to fetch its main branch alone.
+main_only() {
+  plain source latent/0001-a.md; git clone -q "$SCRATCH/source" "$SCRATCH/second"
+  git checkout -q -b far; echo x > latent/0007-far.md; commit; git checkout -q main
+  git clone -q --depth 1 "file://$SCRATCH/source" "$SCRATCH/clone"; cd "$SCRATCH/clone"; local set; set=$(git config --get-all remote.origin.fetch)
+  holds "the clone fetches main alone" test "$set" = "+refs/heads/main:refs/remotes/origin/main"
+  gives "a number on a branch that the clone does not fetch" latent/0008-b.md b
+  cd "$SCRATCH/source"; git checkout -q -b later; echo x > latent/0020-later.md; commit; git checkout -q main; cd "$SCRATCH/clone"
+  gives "one pushed there since the last fetch" latent/0021-c.md c
+  cd "$SCRATCH/second"; git config user.name t; git config user.email t@example.invalid; git checkout -q -b side; echo x > latent/0030-side.md; commit; git checkout -q main; cd "$SCRATCH/clone"
+  git remote add -t main second "file://$SCRATCH/second"; gives "one on a second remote" latent/0031-d.md d
+  holds "nothing was said, because every fetch worked" test ! -s "$SCRATCH/said"
+  holds "what the clone fetches by itself is as it was" test "$(git config --get-all remote.origin.fetch)" = "$set" -a "$(git config --get-all remote.second.fetch)" = "+refs/heads/main:refs/remotes/second/main"
+  git remote set-url second "file://$SCRATCH/nowhere"; cd "$SCRATCH/source"; git checkout -q later; echo x > latent/0040-last.md; commit; cd "$SCRATCH/clone"
+  gives "with one remote out of reach, the other still counts" latent/0041-e.md e
+  holds "and it says what it could not see" grep -q fetch "$SCRATCH/said"
+}
+
 the_folders() {
   plain two latent/0002-a.md docs/done/0005-b.md; gives "only latent counts by itself" latent/0003-c.md c
   with_toml 'specs = "plans/open docs/done"'; gives "with others named, all of them count" plans/open/0006-d.md d
@@ -98,6 +116,6 @@ wrong_usage() {
 }
 
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
-[ $# -gt 0 ] || set -- the_next_number what_it_writes other_places the_folders at_once the_lock wrong_usage
+[ $# -gt 0 ] || set -- the_next_number what_it_writes other_places main_only the_folders at_once the_lock wrong_usage
 together "$@"
 done_testing

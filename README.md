@@ -126,8 +126,9 @@ for the branch, into the repository's default branch. It runs nothing: it shows 
 
 ### Specs
 
-A number is taken as soon as the file exists, in any worktree or branch of the clone. `spec new` fetches first, to see what others
-pushed. Two clones that take a number before either pushes can still take the same one.
+A number is taken as soon as the file exists, in any worktree or branch of the clone. `spec new` first fetches every branch of every remote,
+also in a clone that is set up to fetch only one, to see what others pushed. Two clones that take a number before either pushes can still take
+the same one, so push a draft as soon as it has its number. Whoever can read the repository can read it then.
 
 ### Handoffs
 

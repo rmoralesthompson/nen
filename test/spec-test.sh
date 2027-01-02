@@ -20,6 +20,7 @@ refuses() { local name=$1; shift; want 2 "$name" "$NEN" spec new Kite; holds "$n
 
 the_next_number() {
   plain first; gives "the first spec" latent/0001-a-kite-that-flies-in-2-m-s.md "A kite: that FLIES (in 2 m/s)"
+  holds "without a remote there is no fetch to speak of" test ! -s "$SCRATCH/said"
   gives "the next one" latent/0002-spec.md "凧"
   gives "a number is above the highest, not in a gap" latent/0003-kite.md Kite; rm latent/0002-spec.md; gives "nor in one that was left" latent/0004-kite.md Kite
   gives "eight is not octal" latent/0005-a.md a; mkdir latent/0008-folder; gives "a folder claims its number" latent/0009-b.md b

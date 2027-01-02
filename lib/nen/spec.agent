@@ -61,7 +61,10 @@ fn claimed(r: Repo, folders: []string) -> Result<[]string> @effects(env, exec, f
 // alone, so this call asks for the rest as well; `-c` adds to what is configured and stores nothing. Without a network it
 // goes on, and says so.
 fn refresh(r: Repo) -> Result<int> @effects(env, exec) {
-  const remotes = strings.lines(try git(r.root, ["remote"]));
+  const remotes = list.filter(
+    strings.lines(try git(r.root, ["remote"])),
+    (name: string) => name != ""
+  );
   if len(remotes) == 0 {
     return ok(0);
   }

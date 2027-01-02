@@ -1,6 +1,7 @@
 # 0006 — See the numbers on every branch
 
 **Status** — draft
+**Approved** — S1, 2027-01-02 03:56:20 UTC
 
 ## Why
 

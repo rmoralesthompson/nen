@@ -21,4 +21,4 @@ summary said, and it may be wrong.
 - It is a note and no gate, as with Drupal: a refactoring starts green.
 - The DZone warning holds here too. A line that names a new test file fails because the file is missing. Nen shows the reason, and 0007 says what that does not prove.
 
-Nothing found runs an approved list of commands on the base and puts the result beside the later one on the PR. Three searches do not show that there is none.
+Nothing found runs an approved list of commands on the state that was approved and puts the result beside the later one on the PR. Three searches do not show that there is none.

@@ -20,6 +20,7 @@ refuses() { local name=$1; shift; want 2 "$name" "$NEN" spec new Kite; holds "$n
 
 the_next_number() {
   plain first; gives "the first spec" latent/0001-a-kite-that-flies-in-2-m-s.md "A kite: that FLIES (in 2 m/s)"
+  holds "without a remote there is no fetch to speak of" test ! -s "$SCRATCH/said"
   gives "the next one" latent/0002-spec.md "凧"
   gives "a number is above the highest, not in a gap" latent/0003-kite.md Kite; rm latent/0002-spec.md; gives "nor in one that was left" latent/0004-kite.md Kite
   gives "eight is not octal" latent/0005-a.md a; mkdir latent/0008-folder; gives "a folder claims its number" latent/0009-b.md b
@@ -55,6 +56,24 @@ other_places() {
   plain lost latent/0003-a.md; git checkout -q -b gone; echo x > latent/0009-b.md; commit
   local tree; tree=$(git rev-parse gone:latent); git checkout -q main; rm -f ".git/objects/${tree:0:2}/${tree:2}"
   refuses "a branch that cannot be read is not an empty one"
+}
+
+# A clone with --depth or --single-branch is set up to fetch its main branch alone.
+main_only() {
+  plain source latent/0001-a.md; git clone -q "$SCRATCH/source" "$SCRATCH/second"
+  git checkout -q -b far; echo x > latent/0007-far.md; commit; git checkout -q main
+  git clone -q --depth 1 "file://$SCRATCH/source" "$SCRATCH/clone"; cd "$SCRATCH/clone"; local set; set=$(git config --get-all remote.origin.fetch)
+  holds "the clone fetches main alone" test "$set" = "+refs/heads/main:refs/remotes/origin/main"
+  gives "a number on a branch that the clone does not fetch" latent/0008-b.md b
+  cd "$SCRATCH/source"; git checkout -q -b later; echo x > latent/0020-later.md; commit; git checkout -q main; cd "$SCRATCH/clone"
+  gives "one pushed there since the last fetch" latent/0021-c.md c
+  cd "$SCRATCH/second"; git config user.name t; git config user.email t@example.invalid; git checkout -q -b side; echo x > latent/0030-side.md; commit; git checkout -q main; cd "$SCRATCH/clone"
+  git remote add -t main second "file://$SCRATCH/second"; gives "one on a second remote" latent/0031-d.md d
+  holds "nothing was said, because every fetch worked" test ! -s "$SCRATCH/said"
+  holds "what the clone fetches by itself is as it was" test "$(git config --get-all remote.origin.fetch)" = "$set" -a "$(git config --get-all remote.second.fetch)" = "+refs/heads/main:refs/remotes/second/main"
+  git remote set-url second "file://$SCRATCH/nowhere"; cd "$SCRATCH/source"; git checkout -q later; echo x > latent/0040-last.md; commit; cd "$SCRATCH/clone"
+  gives "with one remote out of reach, the other still counts" latent/0041-e.md e
+  holds "and it says what it could not see" grep -q fetch "$SCRATCH/said"
 }
 
 the_folders() {
@@ -98,6 +117,6 @@ wrong_usage() {
 }
 
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
-[ $# -gt 0 ] || set -- the_next_number what_it_writes other_places the_folders at_once the_lock wrong_usage
+[ $# -gt 0 ] || set -- the_next_number what_it_writes other_places main_only the_folders at_once the_lock wrong_usage
 together "$@"
 done_testing

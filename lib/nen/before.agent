@@ -1,0 +1,111 @@
+// Whether the finish line failed before the work: a note beside a green `ready`, and never an answer.
+import fs;
+import io;
+import list;
+import strings;
+import time;
+
+// The first approval of this finish line on this branch. A later one may have been given when half of the work was there.
+fn firstOf(vow: Vow) -> Approval {
+  let first = vow.now;
+  for old in vow.others {
+    if old.spec == first.spec && old.slice == first.slice && old.branch == first.branch && packed(old.commands) == packed(first.commands) {
+      first = old;
+    }
+  }
+  return first;
+}
+
+// The note on file, or an empty record that has all that it will be tied to.
+fn beforeOf(job: Job, r: Repo, vow: Vow) -> Result<Kept> @effects(env, exec, fs) {
+  const first = firstOf(vow);
+  const tree = try git(r.root, ["rev-parse", first.commit + "^{tree}"]);
+  const nen = try version(job.home);
+  const key = keyOf("before", first.commit, tree, first.base, first.commands, first.prepare, nen, try machine());
+  const old = recall(r, key);
+  if old.found {
+    return ok(old);
+  }
+  const record = Record(
+    key: key,
+    operation: "before",
+    slice: nameOf(first.spec, first.slice),
+    answer: "could not verify",
+    at: "",
+    commit: first.commit,
+    tree: tree,
+    base: first.base,
+    commands: first.commands,
+    prepare: first.prepare,
+    nen: nen,
+    results: [],
+    notes: [],
+    asides: [],
+    before: [],
+    run: ""
+  );
+  return ok(Kept(found: false, running: false, record: record));
+}
+
+// Runs the lines in the folder of the run, where the checkout that `ready` used makes room first, so that there is
+// never more than one to clear. It stops at the first line that does not pass.
+fn runBefore(job: Job, r: Repo, first: Approval) -> Result<[]Outcome> @effects(env, exec, fs, time) {
+  const gone = try drop(r, checkoutIn(r, job.scratch), checkoutIn(r, job.scratch));
+  try refuse(!try fs.exists(job.scratch + "/lock"), "the folder of this run is gone");
+  io.eprintln("before the work, at " + strings.substring(first.commit, 0, 12) + ":");
+  const folder = try checkout(r, job.scratch, first.commit);
+  const config = try load(folder);
+  let results: []Outcome = [];
+  if config.prepare == "" {
+    const missing = try submodules(r, first.commit);
+    try refuse(len(missing) > 0, "a fresh checkout has no submodules, and no prepare was approved");
+  } else {
+    const made = try runLine(config.prepare, folder, first, config.limit);
+    try refuse(made.answer != "green", "prepare failed there: " + made.why);
+  }
+  for line in first.commands {
+    if len(results) == 0 || results[len(results) - 1].answer == "green" {
+      let one = try runLine(line, folder, first, config.limit);
+      // `ready` was green here, so what is missing is not this machine's tool but something the work brought.
+      if strings.hasPrefix(one.why, "exit 126:") || strings.hasPrefix(one.why, "exit 127:") {
+        one.answer = "red";
+      }
+      results = list.concat(results, [one]);
+    }
+  }
+  return ok(results);
+}
+
+// Makes the note, or takes the one on file. Being asked to stop is the only thing in a run that ends `ready`.
+fn before(job: Job, r: Repo, vow: Vow) -> Result<[]string> @effects(env, exec, fs, time) {
+  let made = try beforeOf(job, r, vow);
+  if made.found && made.record.answer != "could not verify" && !has(job, "--again") {
+    return ok(beforeLines(made));
+  }
+  const ran = runBefore(job, r, firstOf(vow));
+  const why = if_(ran.ok, "", str(ran.error));
+  try refuse(why == "stopped" || strings.hasSuffix(why, ": cancelled"), why);
+  made.found = true;
+  made.record.results = ran.value;
+  made.record.answer = worst(list.map(ran.value, (one: Outcome) => one.answer));
+  made.record.notes = if_(why == "", [], [strings.substring(plain(why), 0, 300)]);
+  made.record.at = time.iso(try time.now());
+  try keep(r, made.record);
+  return ok(beforeLines(made));
+}
+
+// The note as `ready` and the pull request show it. Indented is what others wrote.
+fn beforeLines(kept: Kept) -> []string {
+  const was = kept.record;
+  if !kept.found {
+    return ["there is no note on how the finish line stood before the work"];
+  }
+  const at = ", at its approval in " + strings.substring(was.commit, 0, 12);
+  if was.answer == "green" {
+    return ["every command already passed before the work" + at + ", so the finish line shows nothing new"];
+  }
+  const passed = list.filter(was.results, (one: Outcome) => one.answer == "green");
+  const other = list.filter(was.results, (one: Outcome) => one.answer != "green");
+  const title = if_(was.answer == "red", "the finish line failed before the work" + at + ":", "nobody could tell how the finish line stood before the work" + at + ":");
+  return list.flatten([[title], indented(was.notes, ""), list.map(other, (one: Outcome) => "  " + one.command + " (" + one.why + ")"), told("what already passed then:", list.map(passed, (one: Outcome) => one.command))]);
+}

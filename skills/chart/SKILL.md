@@ -16,7 +16,8 @@ draft PR. If the ask needs no PR, say so in a line and just do it.
    small change is one slice.
 4. **Write the finish line** of each slice under `## Done is`: its label, `S1:`, then a fenced block with one command per line.
    - Each line can fail, and does fail while the work is missing. Run it now and see. What passes already guards against damage and proves
-     nothing new, so do not let it stand alone.
+     nothing new, so do not let it stand alone. Put the new check first: `nen ready` later shows on the PR whether the finish line failed at
+     this approval, and runs it there only up to the first failure.
    - Name tests that do not exist yet if the slice is to write them.
    - It has to work in a fresh checkout. What that needs first is `prepare` in `nen.toml`.
    - What only a person can judge does not go in the block. Say so beside it.

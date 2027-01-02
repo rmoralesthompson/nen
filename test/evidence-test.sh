@@ -206,18 +206,18 @@ records() {
   repo records 'echo ran >> "$SCRATCH_LOG"'; export SCRATCH_LOG=$SCRATCH/log
   want 0 "first ready" "$NEN" ready; want 0 "second ready" "$NEN" ready
   says "a reused result says so" "already green"
-  holds "the same tree is not run twice" test "$(wc -l < "$SCRATCH_LOG")" -eq 1
-  want 0 "ready --again" "$NEN" ready --again; holds "--again runs it" test "$(wc -l < "$SCRATCH_LOG")" -eq 2
-  want 0 "check after ready" "$NEN" check; holds "check does not borrow from ready" test "$(wc -l < "$SCRATCH_LOG")" -eq 3
+  holds "the same tree is not run twice, past the one look before the work" test "$(wc -l < "$SCRATCH_LOG")" -eq 2
+  want 0 "ready --again" "$NEN" ready --again; holds "--again runs it" test "$(wc -l < "$SCRATCH_LOG")" -eq 4
+  want 0 "check after ready" "$NEN" check; holds "check does not borrow from ready" test "$(wc -l < "$SCRATCH_LOG")" -eq 5
   repo order 'echo ran >> "$SCRATCH_LOG"'; : > "$SCRATCH_LOG"
   want 0 "check first" "$NEN" check; want 0 "then ready" "$NEN" ready
-  holds "ready does not borrow from check" test "$(wc -l < "$SCRATCH_LOG")" -eq 2
+  holds "ready does not borrow from check" test "$(wc -l < "$SCRATCH_LOG")" -eq 3
   mkdir "$SCRATCH/other"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$SCRATCH/other/"; echo '// changed' >> "$SCRATCH/other/lib/nen/cli.agent"
-  want 0 "ready by another nen" "$SCRATCH/other/bin/nen" ready; holds "a changed nen runs it itself" test "$(wc -l < "$SCRATCH_LOG")" -eq 3
+  want 0 "ready by another nen" "$SCRATCH/other/bin/nen" ready; holds "a changed nen runs it itself" test "$(wc -l < "$SCRATCH_LOG")" -eq 5
   mkdir "$SCRATCH/arch"; printf '#!/bin/sh\necho Other machine\n' > "$SCRATCH/arch/uname"; chmod +x "$SCRATCH/arch/uname"
   mkdir "$SCRATCH/second"; cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$SCRATCH/second/"
   want 0 "ready by a second install of the same nen" "$SCRATCH/second/bin/nen" ready; says "shares the evidence" "already green"
-  want 0 "ready on another kind of machine" env PATH="$SCRATCH/arch:$PATH" "$NEN" ready; holds "another machine runs it itself" test "$(wc -l < "$SCRATCH_LOG")" -eq 4
+  want 0 "ready on another kind of machine" env PATH="$SCRATCH/arch:$PATH" "$NEN" ready; holds "another machine runs it itself" test "$(wc -l < "$SCRATCH_LOG")" -eq 7
   repo twice 'no-such-program-here'; want 2 "could not verify, once" "$NEN" ready; want 2 "and again" "$NEN" ready
   local record; for record in .git/nen/evidence/*.json; do printf '{"answer":"green","key":"another"}' > "$record"; done
   want 2 "a record of something else is not believed" "$NEN" ready
@@ -226,7 +226,7 @@ records() {
   says "the red one is not forgotten" "red before"
   repo beside 'n=$RUN; touch "$SCRATCH_LOG.$n"; sleep "$n"; [ "$n" != 3 ]'; RUN=3 "$NEN" ready >/dev/null 2>&1 & local pid=$!; for _ in $(seq 100); do [ -f "$SCRATCH_LOG.3" ] && break; sleep 0.1; done
   want 0 "green beside one that ends red first" env RUN=6 "$NEN" ready; says "the red one is told" "red before"; if grep -q "could not verify" <<<"$out"; then fail "a run counts itself or a running one as a failure"; else pass; fi; wait $pid
-  repo burns 'rm -rf "$(dirname "$PWD")"'; "$NEN" ready >/dev/null 2>&1; holds "a run whose folder went is no earlier failure of itself" python3 -c 'import glob,json; [f]=glob.glob(".git/nen/evidence/*.json"); r=json.load(open(f)); assert r["results"] and r["before"] == [] and r["run"] == "", r'
+  repo burns 'rm -rf "$(dirname "$PWD")"'; "$NEN" ready >/dev/null 2>&1; holds "a run whose folder went is no earlier failure of itself" python3 -c 'import glob,json; [r]=[d for d in map(json.load, map(open, glob.glob(".git/nen/evidence/*.json"))) if d["operation"] == "ready"]; assert r["results"] and r["before"] == [] and r["run"] == "", r'
   cd "$SCRATCH/lucky" || exit 1
   want 0 "nor when it is reused" "$NEN" ready; says "the red one is still told" "red before"
   want 0 "nor when it runs once more" env LUCKY=1 "$NEN" ready --again; says "the red one is told for good" "red before"
@@ -344,8 +344,56 @@ stopped_twice() {
   done
 }
 
+# Whether the finish line failed before the work: beside a green ready, on the first approval of this finish line.
+before_the_work() {
+  export LOG=$SCRATCH/log STARTED=$SCRATCH/started
+  local failed="the finish line failed before the work" passed="already passed before the work" unclear="nobody could tell how" first pid got
+  silent() { if grep -qF -- "$2" <<<"$out"; then fail "$1: the output says: $2"; sed 's/^/    /' <<<"$out" >&2; else pass; fi; }
+  ran() { got=$(wc -l < "$LOG"); holds "$1 ($got lines ran)" test "$got" -eq "$2"; }
+  # A new finish line, whose first approval this is.
+  approved() { spec "$@"; commit; "$NEN" begin spec.md --slice S1 --review-calls 0 >/dev/null || fail "begin"; }
+
+  repo work 'echo guard >> "$LOG"' 'echo new >> "$LOG"; test -f done.txt' 'echo late >> "$LOG"'; first=$(git rev-parse --short=12 HEAD); : > "$LOG"
+  want 1 "ready without the work" "$NEN" ready; ran "a red ready runs nothing before the work" 3; silent "nor does it make a note" "before the work"
+  touch done.txt; commit; : > "$LOG"
+  want 0 "ready with the work" "$NEN" ready; says "it failed before" "$failed"; says "at the approval" "$first"; says "with the reason" "test -f done.txt (exit 1)"; says "and what passed even then" "what already passed then"
+  ran "what comes after the first failure is not run there" 5
+  want 0 "a ready that is on file" "$NEN" ready; says "has its note" "$failed"; ran "which is on file too" 5
+  echo more > more.txt; commit; want 0 "another commit" "$NEN" ready; says "has the same note" "$failed"; ran "and runs only itself" 8
+  want 0 "ready --again" "$NEN" ready --again; ran "runs both again" 13
+  want 0 "json" "$NEN" ready --json; says "json has it" "$failed"
+  want 0 "an approval given again when the work is there" "$NEN" begin spec.md --slice S1 --review-calls 0
+  : > "$LOG"; want 0 "ready under it" "$NEN" ready; says "still looks at the first" "at its approval in $first"; says "where it failed" "$failed"; ran "and needs no second look" 3
+  holds "no checkout is left" test "$(checkouts)" -eq 1 -a -z "$(ls -A "$TMPDIR")"
+
+  repo hollow 'false'; echo 'echo 0 tests' > hollow.sh; approved 'bash hollow.sh'
+  want 0 "a script that always passes, committed with the spec" "$NEN" ready; says "shows nothing new" "$passed"; silent "and did not fail" "$failed"
+  repo absent 'bash new.sh'; echo true > new.sh; commit
+  want 0 "a test that the slice wrote" "$NEN" ready; says "failed before, because it was missing" "$failed"; says "with its exit code" "exit 127"
+
+  repo slow 'false'; with_toml 'limit = "2s"'; approved '[ -f done.txt ] || sleep "${NAP:-0}"; [ -f done.txt ]'; touch done.txt; commit
+  want 0 "a time limit before the work" env NAP=30 "$NEN" ready; says "tells nothing" "$unclear"; says "and why" "its limit of 2 s"
+  want 0 "the next ready" "$NEN" ready; says "tries again" "$failed"
+  repo unprepared 'false'; with_toml 'prepare = "test -f done.txt"'; approved 'test -f done.txt'; touch done.txt; commit
+  want 0 "a prepare that fails before the work" "$NEN" ready; says "tells nothing" "$unclear"; says "and why" "prepare failed"
+  repo stale 'true'; first=$(git log -1 --format=%B); echo > nen.toml; git add nen.toml; git commit -q --amend -m "$first"; base_toml > nen.toml; commit
+  want 0 "settings there that no longer read" "$NEN" ready; says "tell nothing" "$unclear"; says "and why" "nen.toml"
+
+  # Stopped while the lines run there: the green answer stands, and nothing is left.
+  repo halted '[ -f done.txt ] || { touch "$STARTED"; sleep "${NAP:-0}"; false; }'; touch done.txt; commit
+  there() { rm -f "$STARTED"; NAP=35.$$ "$NEN" ready >"$SCRATCH/said" 2>/dev/null & pid=$!; for _ in $(seq 150); do [ -f "$STARTED" ] && return; sleep 0.1; done; fail "the lines did not run there"; }
+  there; kill -TERM $pid; wait $pid; got=$?
+  holds "ready that was stopped there could not verify (exit $got)" test "$got" -eq 2
+  holds "and says nothing else" test ! -s "$SCRATCH/said"
+  holds "and leaves nothing" test "$(checkouts)" -eq 1 -a -z "$(ls -A "$TMPDIR")"
+  there; holds "one checkout at a time" test "$(checkouts)" -eq 2; kill -KILL $pid; wait $pid 2>/dev/null; sleep 1
+  want 0 "ready after one that was killed there" "$NEN" ready; says "the green one stands" "already green"; says "and the note is made" "$failed"
+  holds "nothing is left of the killed one" test "$(checkouts)" -eq 1 -a -z "$(ls -A "$TMPDIR")"
+  if pgrep -f "^sleep 35.$$\$" >/dev/null; then fail "a command is left running"; pkill -f "^sleep 35.$$\$"; else pass; fi
+}
+
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
 # All sections, or only those named as arguments.
-[ $# -gt 0 ] || set -- answers_of_check answers_of_ready the_approval the_finish_line the_base the_fresh_checkout records stopping the_environment the_runner gaps stopped_twice
+[ $# -gt 0 ] || set -- answers_of_check answers_of_ready the_approval the_finish_line the_base the_fresh_checkout records stopping the_environment the_runner gaps stopped_twice before_the_work
 together "$@"
 done_testing

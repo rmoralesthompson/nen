@@ -73,8 +73,14 @@ fn operate(job: Job) -> Result<int> @effects(env, exec, fs, time) {
   try sweep(r, parent(job.scratch));
   try claim(job.scratch);
   const record = judge(job, r, vow);
+  let noted_: Result<[]string> = ok([]);
+  if job.action == "ready" && record.ok && record.value.answer == "green" {
+    noted_ = before(job, r, vow);
+  }
   const cleaned = clean(r, checkoutIn(r, job.scratch));
-  return finish(job, try record);
+  let shown_ = try record;
+  shown_.asides = list.concat(shown_.asides, try noted_);
+  return finish(job, shown_);
 }
 
 fn judge(job: Job, r: Repo, vow: Vow) -> Result<Record> @effects(env, exec, fs, time) {

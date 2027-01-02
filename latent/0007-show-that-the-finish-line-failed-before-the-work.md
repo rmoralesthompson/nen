@@ -71,6 +71,6 @@ The limit of 4,200 code lines stays.
 
 ## Slices
 
-1. [ ] **S1 — Before the work.** `ready`, `draft`, their tests, the review brief, the chart and ship skills, and the same change in 0001 and `README.md`.
+1. [x] **S1 — Before the work.** `ready`, `draft`, their tests, the review brief, the chart and ship skills, and the same change in 0001 and `README.md`.
 
 Prior art: [docs/prior-art/failing-before-the-work.md](../docs/prior-art/failing-before-the-work.md).

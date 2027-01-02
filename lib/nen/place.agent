@@ -38,7 +38,12 @@ fn checkoutIn(r: Repo, folder: string) -> string {
 // Removes a checkout, if it was made, with the folder of its run. Safe to repeat. Only this one:
 // `git worktree prune` would also drop a person's worktree on a disk that is not mounted.
 fn clean(r: Repo, checkout: string) -> Result<int> @effects(env, exec) {
-  const gone = call(program("/", ["rm", "-rf", "--", parent(checkout)]), "rm");
+  return drop(r, checkout, parent(checkout));
+}
+
+// Removes a checkout, and `files`, which is the checkout or a folder around it.
+fn drop(r: Repo, checkout: string, files: string) -> Result<int> @effects(env, exec) {
+  const gone = call(program("/", ["rm", "-rf", "--", files]), "rm");
   const dropped = try ask(r.root, ["worktree", "remove", "--force", checkout]);
   return ok(0);
 }

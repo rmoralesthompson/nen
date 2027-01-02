@@ -326,7 +326,8 @@ fn draft(job: Job) -> Result<int> @effects(env, exec, fs) {
   try refuse(has(job, "--details") && strings.trim(job.details) == "", "--details holds nothing, which would empty the pull request's text");
   const commit = try commitOf(r, "HEAD");
   const s = try subjectOf(r, now, commit, false);
-  const ready = try readyProof(job, r, now, commit);
+  let ready = try readyProof(job, r, now, commit);
+  ready.lines = list.concat(ready.lines, noted(beforeLines(try beforeOf(job, r, vow))));
 
   const home = try json.decode<Home>(try hub(r, ["repos/" + try originOf(r)], ""));
   const name = home.full_name;

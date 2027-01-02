@@ -149,7 +149,18 @@ refusals() {
   local bad; for bad in "draft x" "draft --title" "draft --json" "draft --details"; do want 64 "wrong usage: $bad" "$NEN" $bad; done
 }
 
+# The note beside a green ready. It is shown, and is never an answer.
+before_the_work() {
+  slice failed 'test -f a.txt'; want 2 "nobody ran ready" "$NEN" draft; body; has "there is no note" "there is no note on how"
+  want 0 "ready" "$NEN" ready; want 0 "draft" "$NEN" draft; body; has "it failed before the work" "the finish line failed before the work"; has "with its command and reason, as code" 'test -f a.txt (exit 1)`'
+  local old; old=$(git rev-parse --short=12 HEAD); echo more >> a.txt; commit; want 2 "a later commit without a ready" "$NEN" draft; body; has "names the ready before it, and not the note" "another commit, \`$old\`"; has "and still has the note" "the finish line failed before the work"
+  slice passed true; "$NEN" ready >/dev/null 2>&1; want 0 "a finish line that shows nothing new" "$NEN" draft; body; has "says so" "already passed before the work"; has "and is green" "**green**"
+  slice unclear '[ -f a.txt ] || kill -9 $$'; "$NEN" ready >/dev/null 2>&1; want 0 "one where nobody could tell" "$NEN" draft; body; has "says so" "nobody could tell how"; has "and is green" "**green**"
+  python3 -c 'import glob, json, os; [os.remove(f) for f in glob.glob(".git/nen/evidence/*.json") if json.load(open(f))["operation"] == "before"]'
+  want 0 "a green ready whose note is gone" "$NEN" draft; body; has "says that there is none" "there is no note on how"
+}
+
 "$NEN" commands >/dev/null || { echo "nen does not build or start" >&2; exit 1; }
-[ $# -gt 0 ] || set -- whole_reviews answers red_answers one_pull_request no_answer refusals
+[ $# -gt 0 ] || set -- whole_reviews answers red_answers one_pull_request no_answer refusals before_the_work
 together "$@"
 done_testing

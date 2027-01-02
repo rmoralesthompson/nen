@@ -19,7 +19,8 @@ Every command answers with its exit code, and that is what you report:
 1. **Build**, with tests that you saw fail first. `nen check` runs the finish line on the work as it is, as often as you like.
 2. **Commit** everything that belongs to the slice, and nothing else.
 3. **`nen ready`** runs it in a fresh checkout of that commit. What passes `nen check` and fails here is mostly a file that was not committed. A red
-   that looks like chance is a finding: reproduce it before you run `nen ready --again`.
+   that looks like chance is a finding: reproduce it before you run `nen ready --again`. When it is green and says that every command already passed before the work, tell the person: the finish
+   line shows nothing new. That is right for a refactoring, and otherwise a finding.
 4. **`nen review`** has the approved reviewers read the change. Commit nothing while it runs. Both this and `nen ready` can take minutes, so run
    them in the background.
    - When starting a Neon high reviewer via `engram agent`, use `engram agent start "runtime=agy model=gemini-4-neon-high cwd=<worktree> profile=plan label=review" --context-file ... --task-file ... --timeout 60m` (in a detached `tmux` session for long turns, with all referenced files inside `cwd`; see the `engram` documentation, `docs/manual/agent.md`, for full instructions).

@@ -68,6 +68,10 @@ Any other status is no answer: 141, for example, when the program reading Nen's 
   every later result shows what the other approvals said.
 - **A green result is kept for that exact commit** and not run again; `--again` runs it anyway. If the same commit was red before,
   the result says so.
+- **A green `ready` also says whether the finish line failed before the work.** It runs the commands on the first approval commit of this finish line,
+  up to the first that does not pass, and says that it failed, that everything already passed, or that nobody could tell. This is a note: it changes
+  no answer, because a refactoring may rightly start green. It is kept, so later runs do not repeat it; `--again` does. A test that the slice has yet
+  to write fails there because it is missing, which says nothing about how good it is.
 - **Commands** run in `bash` with `-euo pipefail`, one after another, and get `NEN_BRANCH` and `NEN_BASE`. They also inherit your
   environment: a variable that skips slow tests skips them here too. Git's own, such as `GIT_DIR`, and those that make AgentScript record or
   replay a run are left out.
@@ -110,7 +114,8 @@ A reviewer is a model and an effort, such as `fable:medium` or `gemini-4-neon:me
 ### The draft PR
 
 `nen draft` needs `--draft-pr` in the approval, and [`gh`](https://cli.github.com) signed in. It pushes the last commit to `origin` and keeps one draft PR
-for the branch, into the repository's default branch. It runs nothing: it shows what `ready` and `review` have on record.
+for the branch, into the repository's default branch. It runs nothing: it shows what `ready` and `review` have on record, with the note
+on whether the finish line failed before the work.
 
 - **Good or bad, it is shown.** The evidence is a part of the PR's text, on top. A red answer, a step that nobody ran and a commit without
   any evidence are all there. Its exit code is the answer it shows: 0 only when `ready` and every approved review are green.
